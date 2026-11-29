@@ -12,7 +12,7 @@
 .dom-contours-shape{fill:currentColor;fill-opacity:.2;stroke:currentColor;stroke-width:2}
 .dom-contours-segment{stroke:currentColor;stroke-width:2}
 .dom-contours-dot{fill:currentColor}
-.dom-contours-content table{width:100%;border-collapse:collapse;font-size:.85rem;table-layout:fixed}
+.dom-contours-content table{color:inherit;font-family:inherit;width:100%;border-collapse:collapse;font-size:.85rem;table-layout:fixed}
 .dom-contours-content caption{text-align:start;margin:.5rem 0;font-weight:600}
 .dom-contours-content th,.dom-contours-content td{padding:.65rem .35rem;text-align:start;vertical-align:top;border-bottom:1px solid var(--line-soft,#647782);overflow-wrap:anywhere}
 .dom-contours-content th:first-child{width:58%}
