@@ -42,6 +42,7 @@ jobs:
             sleep 1
           done
           grep -q ACCOUNT_FIXTURE_READY /tmp/dom-v07-test-api.log
+          node scripts/test-dom-eight-contours.cjs
           node scripts/test-dom-account-api.cjs
           node scripts/test-dom-observations.cjs
           node scripts/test-dom-recording-ui.cjs

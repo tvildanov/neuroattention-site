@@ -1,0 +1,26 @@
+#dom-eight-contours{margin:1.5rem 0;padding:clamp(16px,3vw,30px);border:1px solid var(--line-soft,#647782);border-radius:18px;background:var(--bg-surface,#13232c);color:var(--text-primary,#edf5fa);clear:both}
+#dom-eight-contours[hidden]{display:none!important}
+#dom-eight-contours h2{margin:0 0 .5rem;font-size:clamp(21px,2.5vw,30px)}
+#dom-eight-contours>small{display:block;color:var(--text-secondary,#a9b8c5)}
+.dom-contours-content{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(12px,2vw,28px);align-items:center}
+.dom-contours-content figure{margin:0;min-width:0}
+.dom-contours-content svg{display:block;width:100%;max-width:540px;margin:auto;color:var(--cabinet-accent,#699ed9)}
+.dom-contours-ring,.dom-contours-axis{stroke:currentColor;stroke-opacity:.3;stroke-width:1;fill:none}
+.dom-contours-axis{stroke-dasharray:3 5}
+.dom-contours-scale{font:11px system-ui;fill:var(--text-secondary,#a9b8c5)}
+.dom-contours-label{font:14px system-ui;fill:var(--text-primary,#edf5fa)}
+.dom-contours-shape{fill:currentColor;fill-opacity:.2;stroke:currentColor;stroke-width:2}
+.dom-contours-segment{stroke:currentColor;stroke-width:2}
+.dom-contours-dot{fill:currentColor}
+.dom-contours-content table{width:100%;border-collapse:collapse;font-size:.85rem;table-layout:fixed}
+.dom-contours-content caption{text-align:start;margin:.5rem 0;font-weight:600}
+.dom-contours-content th,.dom-contours-content td{padding:.65rem .35rem;text-align:start;vertical-align:top;border-bottom:1px solid var(--line-soft,#647782);overflow-wrap:anywhere}
+.dom-contours-content th:first-child{width:58%}
+.dom-contours-content summary{cursor:pointer}
+.dom-contours-content tbody th{font-weight:400}
+.dom-contours-content ul{padding-inline-start:1.2rem}
+.dom-contours-content details p{font-size:.8rem;color:var(--text-secondary,#a9b8c5)}
+#dom-eight-contours>details{margin-top:1rem}
+#dom-eight-contours>details summary{cursor:pointer}
+.dom-contours-status{font-size:.9rem;color:var(--text-secondary,#a9b8c5)}
+@media(max-width:1000px){.dom-contours-content{grid-template-columns:minmax(0,1fr)}}
