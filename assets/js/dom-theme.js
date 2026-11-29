@@ -30,3 +30,6 @@ button.addEventListener('click',async()=>{if(switching)return;clearPeek();const 
 
 /* Shared cabinet v0.7 loader (no duplicated NeuroMap handlers). */
 (()=>{if(!document.body||!document.body.classList.contains('dom-account-matrix'))return;const css=document.createElement('link');css.rel='stylesheet';css.href='assets/dom-cabinet-v07.css?v=6';document.head.append(css);const script=document.createElement('script');script.src='assets/js/dom-cabinet-v07.js?v=11';script.defer=true;document.head.append(script);})();
+
+/* Private development map below the personal timeline. */
+(()=>{if(!document.body?.classList.contains('dom-account-matrix'))return;const css=document.createElement('link');css.rel='stylesheet';css.href='assets/dom-eight-contours.css?v=1';document.head.append(css);const script=document.createElement('script');script.src='assets/js/dom-eight-contours.js?v=1';script.defer=true;document.head.append(script);})();
