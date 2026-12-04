@@ -23,11 +23,26 @@ const {PGlite}=require('@electric-sql/pglite'),express=require('../api/node_modu
   const ok=await call(own.url,owner);assert.equal(ok.status,200);assert.deepEqual(Buffer.from(await ok.arrayBuffer()),png);assert.match(ok.headers.get('content-disposition'),/^attachment/);assert.match(ok.headers.get('cache-control'),/no-store/);
   const partial=await call(own.url,owner,{Range:'bytes=2-5'});assert.equal(partial.status,206);assert.deepEqual(Buffer.from(await partial.arrayBuffer()),png.subarray(2,6));
   await db.query('INSERT INTO chat_room_members VALUES(501,$1),(501,$2)',[owner,other]);
-  const room=await files.save({owner,kind:'room',context:501,name:'synthetic.png',mime:'image/png',buffer:png});assert.equal((await call(room.url,other)).status,200);
+  const room=await files.save({owner,kind:'room',context:501,name:'synthetic.webm',mime:'video/webm',buffer:Buffer.from([26,69,223,163,0,0,0,0])});assert.equal((await call(room.url,other)).status,200);
   await db.query('DELETE FROM chat_room_members WHERE user_id=$1',[other]);assert.equal((await call(room.url,other)).status,404);
   failPut=true;await assert.rejects(files.save({owner,kind:'monad-chat',context:'fixture',name:'failure.png',mime:'image/png',buffer:png}));
   assert.equal((await db.query("SELECT count(*)::int AS n FROM dom_private_files WHERE state='failed'")).rows[0].n,1);failPut=false;
   await assert.rejects(files.save({owner,kind:'monad-chat',context:'fixture',name:'active.svg',mime:'image/svg+xml',buffer:Buffer.from('<svg/>')}));
+  const sharp=require('../api/node_modules/sharp');
+  const validPng=await sharp({create:{width:2,height:2,channels:3,background:'#448866'}}).png().toBuffer();
+  for(const format of ['gif','webp']){
+   const buffer=await sharp(validPng)[format]().toBuffer();
+   const asset=await files.save({owner,kind:'monad-chat',context:'formats',name:'fixture.'+format,mime:'image/'+format,buffer});
+   assert.equal((await call(asset.url,owner)).status,200);
+  }
+  for(const [ext,mime,body] of [['md','text/markdown','# Private fixture'],['csv','text/csv','name,value\nfixture,1'],['json','application/json','{"fixture":true}']]){
+   const asset=await files.save({owner,kind:'monad-chat',context:'formats',name:'fixture.'+ext,mime,buffer:Buffer.from(body)});
+   const response=await call(asset.url,owner);assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/^text\/plain/);assert.equal(await response.text(),body);
+  }
+  await assert.rejects(files.save({owner,kind:'monad-chat',context:'formats',name:'active.html',mime:'text/plain',buffer:Buffer.from('<script>fixture</script>')}));
+  await assert.rejects(files.save({owner,kind:'monad-chat',context:'formats',name:'invalid.json',mime:'application/json',buffer:Buffer.from('{broken')}),/Invalid JSON file/);
+  const long=await files.save({owner,kind:'monad-chat',context:'formats',name:'long-name-'.repeat(30)+'.png',mime:'image/png',buffer:validPng});
+  assert.ok(long.filename.endsWith('.png'));assert.ok(long.filename.length<160);
   const independent=await files.save({owner:other,kind:'monad-chat',context:'other',name:'independent.png',mime:'image/png',buffer:png});
   failDelete=true;await assert.rejects(files.eraseForOwner(owner));assert.equal((await call(own.url,owner)).status,404);
   assert.ok((await db.query('SELECT object_key FROM dom_private_files WHERE owner_id=$1',[owner])).rows.length);
