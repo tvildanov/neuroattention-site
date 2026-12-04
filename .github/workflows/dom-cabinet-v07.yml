@@ -10,6 +10,8 @@ on:
       - 'scripts/test-dom-account-api.cjs'
       - 'scripts/test-dom-security.cjs'
       - 'scripts/test-dom-security-ui.cjs'
+      - 'scripts/test-private-files.cjs'
+      - 'scripts/test-session-boundary.cjs'
       - 'scripts/test-dom-cabinet-v07.cjs'
       - 'scripts/test-dom-observations.cjs'
       - 'scripts/test-dom-recording-ui.cjs'
@@ -35,6 +37,8 @@ jobs:
         env:
           NODE_PATH: /tmp/dom-v07-ui/node_modules
         run: |
+          node scripts/test-session-boundary.cjs
+          node scripts/test-private-files.cjs
           node scripts/test-dom-security.cjs
           node scripts/test-dom-security-ui.cjs
       - name: Test signed-in accounts, database, NeuroMap and room delivery
