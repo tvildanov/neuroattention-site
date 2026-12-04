@@ -3490,11 +3490,11 @@ var PROG_LABELS = {self:'Self-Guided',guided:'Guided Program',group:'Group Progr
   var params = new URLSearchParams(window.location.search);
   var magic = params.get('magic');
   if (magic) {
-    // Validate magic token by calling /api/auth/me
-    fetch(AUTH_API + '/api/auth/me', { headers: { 'Authorization': 'Bearer ' + magic } })
+    window.history.replaceState({}, '', window.location.pathname);
+    fetch(AUTH_API + '/api/auth/magic', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({token:magic}) })
       .then(function(r){ return r.ok ? r.json() : Promise.reject(); })
       .then(function(data){
-        localStorage.setItem('na_token', magic);
+        localStorage.setItem('na_token', data.token);
         localStorage.setItem('na_user', JSON.stringify(data.user || data));
         // Remove magic param from URL
         window.history.replaceState({}, '', window.location.pathname);
@@ -3515,9 +3515,13 @@ function naSetAuth(token, user){
   localStorage.setItem('na_user', JSON.stringify(user));
 }
 function naClearAuth(){
-  localStorage.removeItem('na_token');
-  localStorage.removeItem('na_user');
+  ['na_token','na_user','na_neuromap_data','na_diary_data','na_calendar_events','na_course_progress','na_test_result','na_evo_backfilled'].forEach(function(key){localStorage.removeItem(key);});
+  if(typeof abState!=='undefined'&&abState&&abState.audioUrl){URL.revokeObjectURL(abState.audioUrl);abState.audioUrl=null;}
+  if(typeof diaryData!=='undefined')diaryData={};
+  if(typeof calEventsData!=='undefined')calEventsData={};
+  if(typeof courseProgressData!=='undefined')courseProgressData={};
 }
+window.addEventListener('storage',function(e){if(e.key==='na_token')window.location.reload();});
 function naAuthHeaders(){
   var t=naGetToken();
   var h={'Content-Type':'application/json'};
@@ -4720,11 +4724,12 @@ function populateAdminStats(user){
         var roleLbl=ROLE_LABELS[u.role];
         var roleText=typeof roleLbl==='function'?roleLbl():roleLbl||u.role;
         var canView=user.role==='founder'||user.role==='superadmin';
-        tr.innerHTML='<td>'+(u.name||'—')+'</td>'+
-          '<td style="font-family:\'JetBrains Mono\',monospace;font-size:11px;">'+(u.email||u.phone||'—')+'</td>'+
-          '<td>'+roleText+'</td>'+
-          '<td>—</td>'+
-          '<td>'+(canView?'<button class="event-edit" onclick="openUserDetail('+u.id+')">'+t('a.admin.view_btn','Просмотр')+'</button>':'')+'</td>';
+        [u.name||'—',u.email||u.phone||'—',roleText,'—'].forEach(function(value){
+          var cell=document.createElement('td');cell.textContent=String(value);tr.appendChild(cell);
+        });
+        var actions=document.createElement('td');
+        if(canView){var button=document.createElement('button');button.className='event-edit';button.textContent=t('a.admin.view_btn','Просмотр');button.addEventListener('click',function(){openUserDetail(u.id);});actions.appendChild(button);}
+        tr.appendChild(actions);
         tbody.appendChild(tr);
       });
 
@@ -5653,7 +5658,13 @@ document.getElementById('register-form').addEventListener('submit',async functio
 });
 
 document.querySelectorAll('[data-logout]').forEach(function(b){
-  b.addEventListener('click',function(){
+  b.addEventListener('click',async function(){
+    var logoutToken=naGetToken();
+    try {
+      var logoutResponse=await fetch(AUTH_API+'/api/auth/logout',{method:'POST',headers:naAuthHeaders()});
+      if(!logoutResponse.ok&&logoutResponse.status!==401)throw Error('logout');
+    } catch(e){alert(t('a.logout_retry','Не удалось подтвердить выход на сервере. Проверьте соединение и повторите.'));return;}
+    if(logoutToken!==naGetToken())return;
     authLoginSeq++;
     if(authLoginCtl){ try{ authLoginCtl.abort(); }catch(e){} }
     naAuthLoginIdle();
@@ -5677,11 +5688,7 @@ document.getElementById('forgot-form').addEventListener('submit',async function(
   try {
     var resp=await fetch(AUTH_API+'/api/auth/forgot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:email})});
     var data=await resp.json();
-    if(data.dev && data.resetToken){
-      okEl.innerHTML='DEV: <a href="account.html?reset='+data.resetToken+'" style="color:var(--accent);">Нажмите для сброса пароля</a>';
-    } else {
-      okEl.textContent='Если аккаунт с таким email существует, мы отправили ссылку для сброса пароля.';
-    }
+    okEl.textContent='Если аккаунт с таким email существует, мы отправили ссылку для сброса пароля.';
     okEl.style.display='';
   } catch(err){
     errEl.textContent='Ошибка сети. Попробуйте позже.';
@@ -5730,20 +5737,7 @@ document.getElementById('reset-form').addEventListener('submit',async function(e
   var token=naGetToken();
   if(!token){ showSection('auth'); return; }
 
-  // Optimistic: render cached user instantly (no flash)
-  var cachedStr = localStorage.getItem('na_user');
-  if(cachedStr){
-    try {
-      var cached = JSON.parse(cachedStr);
-      onLogin(naAdaptUser(cached));
-    } catch(e){
-      console.error('Optimistic onLogin failed:', e);
-      // Don't show auth here — let API validation below decide.
-      // onLogin is now bullet-proofed, so this catch only fires
-      // on JSON.parse failure or naAdaptUser error.
-    }
-  }
-
+  // Require server validation before rendering private account content.
   // Validate token in background
   try {
     var resp=await fetch(AUTH_API+'/api/auth/me',{headers:{'Authorization':'Bearer '+token}});
@@ -5756,13 +5750,14 @@ document.getElementById('reset-form').addEventListener('submit',async function(e
       return;
     }
     var data=await resp.json();
+    if(token!==naGetToken())return;
     naSetAuth(token, data.user); // refresh cached user
     // Always re-apply authoritative profile (role/monad may have changed in admin)
     onLogin(naAdaptUser(data.user));
   } catch(err){
     console.warn('Auto-login network error:',err);
     // If we had cached user, keep showing dashboard (offline-friendly)
-    if(!cachedStr){ naClearAuth(); showSection('auth'); }
+    showSection('auth');
   }
 })();
 
@@ -6132,9 +6127,13 @@ function renderDayEvents(){
     var div=document.createElement('div');
     div.className='event-item';
     if(ev.done) div.style.opacity='0.5';
-    div.innerHTML='<span class="event-time">'+(ev.time||'—')+'</span><div class="event-info"><p class="event-name">'+(ev.done?'<s>':'')+ev.title+(ev.done?'</s>':'')+'</p><p class="event-type">'+(ev.event_type||'')+(ev.duration?' \u00B7 '+ev.duration:'')+'</p></div>'
-      +'<button class="event-edit" onclick="toggleCalEvent(\''+ev.id+'\')" title="'+(ev.done?'Отменить':'Выполнено')+'">'+(ev.done?'\u21A9':'\u2713')+'</button>'
-      +'<button class="event-edit" onclick="deleteCalEvent(\''+ev.id+'\')" title="Удалить" style="color:rgba(255,100,100,0.7);">\u2715</button>';
+    var time=document.createElement('span');time.className='event-time';time.textContent=ev.time||'—';div.appendChild(time);
+    var info=document.createElement('div');info.className='event-info';
+    var name=document.createElement('p');name.className='event-name';name.textContent=ev.title||'';
+    if(ev.done)name.style.textDecoration='line-through';info.appendChild(name);
+    var type=document.createElement('p');type.className='event-type';type.textContent=(ev.event_type||'')+(ev.duration?' · '+ev.duration:'');info.appendChild(type);div.appendChild(info);
+    var toggle=document.createElement('button');toggle.className='event-edit';toggle.textContent=ev.done?'↩':'✓';toggle.addEventListener('click',function(){toggleCalEvent(ev.id);});div.appendChild(toggle);
+    var remove=document.createElement('button');remove.className='event-edit';remove.textContent='✕';remove.addEventListener('click',function(){deleteCalEvent(ev.id);});div.appendChild(remove);
     evts.appendChild(div);
   });
 }
@@ -9304,12 +9303,12 @@ function nmSaveToAPI(dateKey, entry){
 }
 
 function nmCacheToLocal(){
-  try { localStorage.setItem(NM_LOCAL_KEY, JSON.stringify(nmData)); } catch(e){}
+  try { localStorage.removeItem(NM_LOCAL_KEY); } catch(e){}
 }
 
 function nmLoadFromLocal(){
   try {
-    var raw=localStorage.getItem(NM_LOCAL_KEY);
+    var raw=null; localStorage.removeItem(NM_LOCAL_KEY);
     if(raw){ nmData=JSON.parse(raw); return true; }
   } catch(e){}
   return false;
@@ -9495,12 +9494,12 @@ function diarySaveToAPI(dateKey, entry, depId){
 }
 
 function diaryCacheToLocal(){
-  try { localStorage.setItem(DIARY_LOCAL_KEY, JSON.stringify(diaryData)); } catch(e){}
+  try { localStorage.removeItem(DIARY_LOCAL_KEY); } catch(e){}
 }
 
 function diaryLoadFromLocal(){
   try {
-    var raw=localStorage.getItem(DIARY_LOCAL_KEY);
+    var raw=null; localStorage.removeItem(DIARY_LOCAL_KEY);
     if(raw){ diaryData=JSON.parse(raw); return true; }
   } catch(e){}
   return false;
@@ -9559,12 +9558,12 @@ function calDeleteEvent(eventId){
 }
 
 function calCacheToLocal(){
-  try { localStorage.setItem(CAL_LOCAL_KEY, JSON.stringify(calEventsData)); } catch(e){}
+  try { localStorage.removeItem(CAL_LOCAL_KEY); } catch(e){}
 }
 
 function calLoadFromLocal(){
   try {
-    var raw=localStorage.getItem(CAL_LOCAL_KEY);
+    var raw=null; localStorage.removeItem(CAL_LOCAL_KEY);
     if(raw){ calEventsData=JSON.parse(raw); return true; }
   } catch(e){}
   return false;
@@ -12140,7 +12139,14 @@ async function abLoadFromServer(){
       abState.savedDate=new Date(e.updated_at||e.created_at).toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'});
       // Check for audio
       if(e.has_audio){
-        abState.audioUrl=AB_API_BASE+'/api/pointab/audio/'+abEntryId;
+        var audioSession=naGetToken();
+        var audioResponse=await fetch(AB_API_BASE+'/api/pointab/audio/'+abEntryId,{headers:naAuthHeaders(),cache:'no-store'});
+        if(audioResponse.ok){
+          var audioBlob=await audioResponse.blob();
+          if(audioSession!==naGetToken())return false;
+          if(abState.audioUrl&&abState.audioUrl.indexOf('blob:')===0)URL.revokeObjectURL(abState.audioUrl);
+          abState.audioUrl=URL.createObjectURL(audioBlob);
+        }
       }
       return true;
     }
@@ -17345,17 +17351,15 @@ function recLoadList(){
     if (!box) return;
     var recs = d.recordings || [];
     if (!recs.length) { box.innerHTML = ''; return; }
-    box.innerHTML = '<h4 style="margin:0.75rem 0 0.3rem;font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;">🎬 Записи стримов</h4>'
-      + recs.map(function(r){
-        var label = r.has_video ? (r.has_overlay ? '📹+💬' : '📹') : '🔊';
-        var dur = r.duration_seconds ? Math.floor(r.duration_seconds/60)+':'+String(r.duration_seconds%60).padStart(2,'0') : '—';
-        var sz = r.size_bytes ? (r.size_bytes/1024/1024).toFixed(1)+' MB' : '';
-        return '<div style="display:flex;align-items:center;gap:0.5rem;padding:0.4rem 0.6rem;background:rgba(0,0,0,0.18);border:1px solid rgba(255,255,255,0.06);border-radius:6px;">'
-          + '<span style="font-size:14px;">' + label + '</span>'
-          + '<a href="' + r.url + '" target="_blank" style="color:var(--accent-cyan);font-size:12px;text-decoration:none;flex:1;">' + r.filename + '</a>'
-          + '<span style="font-size:10px;color:var(--text-muted);">' + dur + ' · ' + sz + '</span>'
-          + '</div>';
-      }).join('');
+    box.textContent='';
+    recs.forEach(function(r){
+      var row=document.createElement('div');
+      var link=document.createElement('a');link.textContent=r.filename||'Recording';
+      // Historical public files await private migration; never advertise a bypass URL.
+      if(/^\/api\/private-files\/[a-f0-9-]{36}$/.test(r.url||'')){link.href='#';link.setAttribute('data-private-file',r.url);}
+      else {link.textContent+=' — private migration pending';}
+      row.appendChild(link);box.appendChild(row);
+    });
   }).catch(function(){});
 }
 window.recStart = recStart;
@@ -19071,7 +19075,8 @@ window.pbMove = pbMove;
 <script src="assets/js/monad-office.js?v=2"></script>
 <script src="assets/js/dom-room-agents.js?v=directory-3" defer></script>
 <script src="assets/js/dom-chat-controls.js?v=2" defer></script>
-<script src="assets/js/monad-lk.js?v=directory-1"></script>
+<script src="assets/js/private-media.js?v=1"></script>
+<script src="assets/js/monad-lk.js?v=security-directory-1"></script>
 <script src="assets/js/sketch-tool.js?v=7"></script>
 <!-- Exercises & Tests — engine + 10 canvas modules (migration 066) -->
 <script src="assets/js/exercises/engine.js?v=3"></script>
