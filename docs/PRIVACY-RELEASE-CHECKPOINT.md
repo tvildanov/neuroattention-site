@@ -12,7 +12,7 @@ Public profile defaults apply to new records only. Existing publication settings
 
 ## Tested and pending
 
-Local real HTTP/PostgreSQL fixture tests cover account-purpose isolation, media owner/range checks, invitation/participation, grant scope/time-range/revocation, logout and concurrent password reset. The existing account API regression also passes. The first saved candidate passed all four GitHub workflows, including actual Chromium rendering checks. Further candidate changes require their own CI result.
+Local real HTTP/PostgreSQL fixture tests cover account-purpose isolation, media owner/range checks, invitation/participation, grant scope/time-range/revocation, logout and concurrent password reset. The existing account API regression also passes. The first saved candidate passed all four GitHub workflows, including actual Chromium rendering checks. The scoped-grant candidate also passed the account browser workflow, including an actual owner grant/revoke flow. Later changes require their own CI result. Local registry/proxy tests exercise SQL and HTTP with a synthetic object-store adapter; they do not verify live provider ACLs. Session-bound fetch tests reject delayed responses and bodies after a session change.
 
 Release still requires completing the remaining consent/representation/staff-access workflows; full privacy request, retention and deletion including provider/backups; remaining UI cache/rich-text review; live storage/provider validation; complete release smoke/negative access matrix; and independent review. No production data, settings or deployment was changed in this implementation session.
 
