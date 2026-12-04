@@ -40,6 +40,27 @@ server.stdout.on('data',async chunk=>{
   assert.equal((await call('POST',at+'/messages',stranger.token,{body:'denied'})).status,403);
   assert.equal((await call('POST',at+'/leave',other.token,{})).status,200);
   assert.equal((await call('GET',at+'/messages',other.token)).status,403);
+  const specialist=await login('qa-specialist@example.invalid');
+  const assignmentResponse=await call('POST','/api/privacy/assignments',owner.token,{owner_id:other.user.id,specialist_id:specialist.user.id,context:'synthetic-program',purpose:'Synthetic progress review',valid_until:new Date(Date.now()+86400000).toISOString()});
+  assert.equal(assignmentResponse.status,201);const assignment=await assignmentResponse.json();
+  const diaryPath='/api/admin/users/'+other.user.id+'/diary';
+  assert.equal((await call('GET',diaryPath,specialist.token)).status,403);
+  const grantBody={assignment_id:assignment.id,scopes:['progress'],data_from:null,data_until:null,future_data:false,expires_at:new Date(Date.now()+3600000).toISOString(),notice_version:'dom-personal-access-v1'};
+  assert.equal((await call('POST','/api/privacy/grants',owner.token,grantBody)).status,403);
+  assert.equal((await call('POST','/api/privacy/grants',other.token,grantBody)).status,201);
+  assert.equal((await call('GET',diaryPath,specialist.token)).status,403);
+  assert.equal((await call('POST','/api/diary/save',other.token,{date_key:'2026-12-04',text:'Synthetic private diary'})).status,200);
+  const diaryGrant=await call('POST','/api/privacy/grants',other.token,{...grantBody,scopes:['diary'],future_data:true});
+  assert.equal(diaryGrant.status,201);const permission=await diaryGrant.json();
+  const shared=await call('GET',diaryPath,specialist.token);assert.equal(shared.status,200);assert.equal((await shared.json()).entries[0].text,'Synthetic private diary');
+  assert.equal((await call('GET',diaryPath,stranger.token)).status,403);
+  assert.equal((await call('DELETE','/api/privacy/grants/'+permission.id,owner.token)).status,404);
+  assert.equal((await call('DELETE','/api/privacy/grants/'+permission.id,other.token)).status,200);
+  assert.equal((await call('GET',diaryPath,specialist.token)).status,403);
+  assert.equal((await call('POST','/api/privacy/grants',other.token,{...grantBody,scopes:['diary'],data_until:'2020-01-01T00:00:00.000Z',future_data:false})).status,201);
+  const historical=await call('GET',diaryPath,specialist.token).then(r=>r.json());assert.equal(historical.entries.length,0);
+  assert.equal((await call('DELETE','/api/privacy/assignments/'+assignment.id,owner.token)).status,200);
+  assert.equal((await call('GET',diaryPath,specialist.token)).status,403);
   const old=owner.token;
   assert.equal((await call('POST','/api/auth/logout',old,{})).status,200);
   assert.equal((await call('GET','/api/auth/me',old)).status,401);
@@ -53,7 +74,7 @@ server.stdout.on('data',async chunk=>{
   const resets=await Promise.all([1,2].map(()=>call('POST','/api/auth/reset',null,{token:code,password:'replacement-fixture-password'})));
   assert.deepEqual(resets.map(r=>r.status).sort(),[200,400]);
   assert.equal((await call('GET','/api/auth/me',fresh.token)).status,401);
-  console.log('PASS: real HTTP session, purpose, owner audio/range, staff denial, invitation/join/leave, logout and concurrent reset checks');
+  console.log('PASS: real HTTP session, purpose, owner audio/range, staff denial, invitation/join/leave, scoped assignment/grant/time-range/revocation, logout and concurrent reset checks');
   clearTimeout(timer);server.kill();
  }catch(e){console.error(e);console.error(logs.slice(-3000));process.exitCode=1;clearTimeout(timer);server.kill();}
 });
