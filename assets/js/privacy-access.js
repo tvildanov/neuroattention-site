@@ -30,7 +30,7 @@
      var endpoint=scope==='audio'?'/api/privacy/clients/'+client.owner_id+'/audio':'/api/admin/users/'+client.owner_id+'/'+(scope==='medical'?'diagnoses':scope);
      var result=await api(endpoint);view.textContent='';var records=result.entries||result.progress||result.nodes||result.diagnoses||result.audio||[];
      records.forEach(function(record){var row=el('p','',view);row.textContent=record.text||record.label||record.diagnosis_slug||((record.status||'')+' '+(record.created_at?new Date(record.created_at).toLocaleString():''));
-      if(scope==='audio'){var play=el('button',tr('Открыть аудио','Open audio','Abrir audio'),row);play.type='button';play.onclick=async function(){var token=localStorage.getItem('na_token');try{var response=await fetch((window.AUTH_API||'https://neuroattention-api-production.up.railway.app')+'/api/pointab/audio/'+record.entry_id,{headers:{Authorization:'Bearer '+token},cache:'no-store'});if(!response.ok)throw Error('Access denied');var blob=await response.blob();if(token!==localStorage.getItem('na_token'))return;var url=URL.createObjectURL(blob);var audio=el('audio','',row);audio.src=url;audio.controls=true;var dialog=parent.closest('dialog');if(dialog)dialog.addEventListener('close',function(){URL.revokeObjectURL(url);},{once:true});}catch(e){status.textContent=e.message;}};}
+      if(scope==='audio'){var play=el('button',tr('Открыть аудио','Open audio','Abrir audio'),row);play.type='button';play.onclick=async function(){var token=localStorage.getItem('na_token');try{var response=await fetch((window.AUTH_API||'https://neuroattention-api-production.up.railway.app')+'/api/pointab/audio/'+record.entry_id,{headers:{Authorization:'Bearer '+token},cache:'no-store'});if(!response.ok)throw Error('Access denied');var blob=await response.blob();if(token!==localStorage.getItem('na_token'))return;var url=URL.createObjectURL(blob);var audio=el('audio','',row);audio.src=url;audio.controls=true;var dialog=parent.closest('dialog');if(dialog)dialog.addEventListener('close',function(){URL.revokeObjectURL(url);},{once:true});window.addEventListener('pagehide',function(){URL.revokeObjectURL(url);},{once:true});}catch(e){status.textContent=e.message;}};}
      });
      if(!records.length)el('p',tr('Нет записей в разрешённом периоде.','No records in the permitted dates.','No hay registros en las fechas permitidas.'),view);
     }catch(e){status.textContent=e.message;view.textContent='';}
@@ -72,5 +72,6 @@
    }catch(e){status.textContent=e.message;submit.disabled=false;}};
   }catch(e){status.textContent=e.message;}
  }
+ window.addEventListener('dom-session-cleared',function(){var dialog=document.getElementById('dom-privacy-access');if(dialog){dialog.close();dialog.remove();}});
  document.addEventListener('DOMContentLoaded',function(){var nav=document.querySelector('.dash-nav-primary');if(!nav)return;var button=el('button',tr('Кто видит мои данные','Who can access my data','Quién puede acceder a mis datos'),nav);button.id='dom-privacy-open';button.type='button';button.className='btn btn-ghost';button.style.cssText='white-space:normal;max-width:100%;text-align:left';button.onclick=open;});
 })();
