@@ -17,17 +17,6 @@ const SUPERADMIN_LIMIT = 2;
 
 // ── MONAD read-only service token (GET-only) ──
 const MONAD_READONLY_TOKEN = process.env.MONAD_READONLY_TOKEN || '';
-let _monadPrincipal = null;
-async function getMonadPrincipal() {
-  if (_monadPrincipal) return _monadPrincipal;
-  const rows = await sql`
-    SELECT id, email FROM users
-    WHERE role IN ('superadmin','founder')
-    ORDER BY created_at ASC LIMIT 1
-  `;
-  if (rows.length) _monadPrincipal = { id: rows[0].id, email: rows[0].email };
-  return _monadPrincipal;
-}
 const EMAIL_FROM = process.env.EMAIL_FROM || 'NeuroAttention Lab <info@neuroattention.org>';
 const FRONTEND_URL = process.env.FRONTEND_URL || 'https://dom.institute';
 
@@ -3253,6 +3242,8 @@ async function signToken(user) {
     {algorithm:'HS256',issuer:'dom-api',audience:'dom-account',jwtid:id,expiresIn:TOKEN_EXPIRY});
 }
 
+const personalAccess=require('./services/personal-access').install(app,{sql,requireAuth});
+
 // Isolated partner intake; shares JWT signing and SMTP but verifies email before account creation.
 require('./partner').install(app,{
  sql,requireAuth,signToken,secret:JWT_SECRET,
@@ -3657,7 +3648,7 @@ app.get('/api/me/medical-files', requireAuth, async (req, res) => {
       LEFT JOIN user_diagnoses d ON d.id = f.user_diagnosis_id
       WHERE f.user_id = ${req.user.id}
       ORDER BY f.doc_date DESC, f.created_at DESC`;
-    res.json({ ok: true, files: rows });
+    res.json({ok:true,files:rows.map(row=>{const {storage_url,...safe}=row;return safe;})});
   } catch (err) { console.error('GET medical-files:', err); res.status(500).json({ error: err.message }); }
 });
 
@@ -3669,10 +3660,7 @@ app.get('/api/me/medical-files/:id/download', requireAuth, async (req, res) => {
     if (!fileId) return res.status(400).json({ error: 'Bad file id' });
     const [file] = await sql`SELECT * FROM user_medical_files WHERE id = ${fileId}`;
     if (!file) return res.status(404).json({ error: 'File not found' });
-    if (file.user_id !== req.user.id) {
-      const [caller] = await sql`SELECT role FROM users WHERE id = ${req.user.id}`;
-      return res.status(403).json({ error: 'Scoped access required' });
-    }
+    if(file.user_id!==req.user.id && !(await personalAccess.grants(file.user_id,req.user.id,'medical')).some(g=>personalAccess.covers(g,file.created_at)))return res.status(403).json({error:'Scoped access required'});
     if (!r2MedicalConfigured || !r2Client) return res.status(503).json({ error: 'Medical storage not configured' });
     // Legacy safety: if an old row stored a full URL, use it directly; else sign the KEY.
     if (/^https?:\/\//i.test(file.storage_url)) return res.status(409).json({error:'Private migration required'});
@@ -3700,8 +3688,7 @@ app.delete('/api/me/medical-files/:id', requireAuth, async (req, res) => {
 // GET /api/admin/users/:id/diagnoses (superadmin) — view a user's claimed diagnoses
 app.get('/api/admin/users/:id/diagnoses', requireAuth, async (req, res) => {
   try {
-    if(req.user.id!==req.params.id)return res.status(403).json({error:'Scoped access required'});
-    const caller = await requireSuperadmin(req, res); if (!caller) return;
+    if(req.user.id!==req.params.id && !(await personalAccess.grants(req.params.id,req.user.id,'medical')).length)return res.status(403).json({error:'Scoped access required'});
     const rows = await sql`
       SELECT d.id, d.diagnosis_slug, d.diagnosed_at, d.notes, d.created_at,
              COUNT(f.id)::int AS file_count
@@ -3710,21 +3697,22 @@ app.get('/api/admin/users/:id/diagnoses', requireAuth, async (req, res) => {
       WHERE d.user_id = ${req.params.id}
       GROUP BY d.id
       ORDER BY d.created_at DESC`;
-    res.json({ ok: true, diagnoses: rows });
+    const visible=await personalAccess.rows(req.params.id,req.user.id,'medical',rows,'created_at');
+    res.json({ok:true,diagnoses:visible.map(row=>{const {file_count,...safe}=row;return req.user.id===req.params.id?row:safe;})});
   } catch (err) { console.error('GET admin user diagnoses:', err); res.status(500).json({ error: err.message }); }
 });
 
 // GET /api/admin/users/:id/medical-files (superadmin) — view a user's files
 app.get('/api/admin/users/:id/medical-files', requireAuth, async (req, res) => {
   try {
-    const caller = await requireSuperadmin(req, res); if (!caller) return;
+    if(req.user.id!==req.params.id && !(await personalAccess.grants(req.params.id,req.user.id,'medical')).length)return res.status(403).json({error:'Scoped access required'});
     const rows = await sql`
       SELECT f.*, d.diagnosis_slug
       FROM user_medical_files f
       LEFT JOIN user_diagnoses d ON d.id = f.user_diagnosis_id
       WHERE f.user_id = ${req.params.id}
       ORDER BY f.doc_date DESC, f.created_at DESC`;
-    res.json({ ok: true, files: rows });
+    res.json({ok:true,files:(await personalAccess.rows(req.params.id,req.user.id,'medical',rows,'created_at')).map(row=>{const {storage_url,...safe}=row;return safe;})});
   } catch (err) { console.error('GET admin user medical-files:', err); res.status(500).json({ error: err.message }); }
 });
 
@@ -4018,12 +4006,14 @@ app.post('/api/pointab/audio', requireAuth, async (req, res) => {
 // Private audio: every network request authenticates the current owner session.
 app.get('/api/pointab/audio/:entryId', requireAuth, async (req, res) => {
   try {
-    const rows=await sql`SELECT a.audio_data,a.mime_type FROM point_ab_audio a
+    const rows=await sql`SELECT a.audio_data,a.mime_type,e.user_id,a.created_at FROM point_ab_audio a
       JOIN point_ab_entries e ON e.id=a.entry_id
-      WHERE a.entry_id=${req.params.entryId} AND e.user_id=${req.user.id}
+      WHERE a.entry_id=${req.params.entryId}
       ORDER BY a.created_at DESC LIMIT 1`;
     if(!rows.length)return res.status(404).json({error:'No audio'});
-    const row=rows[0], buf=(Buffer.isBuffer(row.audio_data)||ArrayBuffer.isView(row.audio_data))?Buffer.from(row.audio_data):Buffer.from(String(row.audio_data).replace(/^\\x/,''),'hex');
+    const row=rows[0];
+    if(row.user_id!==req.user.id && !(await personalAccess.grants(row.user_id,req.user.id,'audio')).some(g=>personalAccess.covers(g,row.created_at)))return res.status(404).json({error:'No audio'});
+    const buf=(Buffer.isBuffer(row.audio_data)||ArrayBuffer.isView(row.audio_data))?Buffer.from(row.audio_data):Buffer.from(String(row.audio_data).replace(/^\\x/,''),'hex');
     const mime=/^audio\/(webm|ogg|mpeg|mp4|wav)(;.*)?$/.test(row.mime_type||'')?row.mime_type:'application/octet-stream';
     res.set({'Content-Type':mime,'Accept-Ranges':'bytes','X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store'});
     if(req.headers.range){
@@ -6289,8 +6279,8 @@ async function putR2(bucket, key, buffer, contentType) {
 const privateFiles=require('./services/private-files').install(app,{sql,requireAuth,
   bucket:()=>r2MedicalConfigured&&r2Client?R2_BUCKET_MEDICAL:null,
   put:(key,buffer,mime)=>putR2(R2_BUCKET_MEDICAL,key,buffer,mime),
-  remove:(key)=>{const {DeleteObjectCommand}=require('@aws-sdk/client-s3');return r2Client.send(new DeleteObjectCommand({Bucket:R2_BUCKET_MEDICAL,Key:key}));},
-  get:(key,range)=>{const {GetObjectCommand}=require('@aws-sdk/client-s3');return r2Client.send(new GetObjectCommand({Bucket:R2_BUCKET_MEDICAL,Key:key,...(range?{Range:range}:{})}));}
+  remove:(key,bucket)=>{const {DeleteObjectCommand}=require('@aws-sdk/client-s3');return r2Client.send(new DeleteObjectCommand({Bucket:bucket,Key:key}));},
+  get:(key,range,bucket)=>{const {GetObjectCommand}=require('@aws-sdk/client-s3');return r2Client.send(new GetObjectCommand({Bucket:bucket,Key:key,...(range?{Range:range}:{})}));}
 });
 
 // Upload to the PUBLIC bucket — returns public URL on success
@@ -11419,15 +11409,14 @@ app.get('/api/admin/users/:id', requireAuth, async (req, res) => {
 // ── ADMIN: User NeuroMap graph (read-only) ──
 app.get('/api/admin/users/:id/neuromap', requireAuth, async (req, res) => {
   try {
-    if(req.user.id!==req.params.id)return res.status(403).json({error:'Scoped access required'});
-    const caller = await sql`SELECT role FROM users WHERE id = ${req.user.id}`;
-    if (!caller.length || !['superadmin', 'founder', 'specialist'].includes(caller[0].role)) {
-      return res.status(403).json({ error: 'Forbidden' });
-    }
+    if(req.user.id!==req.params.id && !(await personalAccess.grants(req.params.id,req.user.id,'neuromap')).length)return res.status(403).json({error:'Scoped access required'});
     const userId = req.params.id;
     const nodes = await sql`SELECT * FROM nm_nodes WHERE user_id = ${userId}`;
     const links = await sql`SELECT * FROM nm_links WHERE user_id = ${userId}`;
-    res.json({ nodes, links });
+    const visible=await personalAccess.rows(userId,req.user.id,'neuromap',nodes,'last_seen_at');
+    const ids=new Set(visible.map(n=>n.id));
+    const visibleLinks=await personalAccess.rows(userId,req.user.id,'neuromap',links,'last_seen_at');
+    res.json({nodes:visible,links:visibleLinks.filter(l=>ids.has(l.from_node_id)&&ids.has(l.to_node_id))});
   } catch (err) {
     console.error('GET /api/admin/users/:id/neuromap:', err);
     res.status(500).json({ error: err.message });
@@ -11437,16 +11426,12 @@ app.get('/api/admin/users/:id/neuromap', requireAuth, async (req, res) => {
 // ── ADMIN: User diary (read-only) ──
 app.get('/api/admin/users/:id/diary', requireAuth, async (req, res) => {
   try {
-    if(req.user.id!==req.params.id)return res.status(403).json({error:'Scoped access required'});
-    const caller = await sql`SELECT role FROM users WHERE id = ${req.user.id}`;
-    if (!caller.length || !['superadmin', 'founder', 'specialist'].includes(caller[0].role)) {
-      return res.status(403).json({ error: 'Forbidden' });
-    }
+    if(req.user.id!==req.params.id && !(await personalAccess.grants(req.params.id,req.user.id,'diary')).length)return res.status(403).json({error:'Scoped access required'});
     const userId = req.params.id;
     const entries = await sql`
       SELECT * FROM neuro_resource_diary WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 500
     `;
-    res.json({ entries });
+    res.json({entries:await personalAccess.rows(userId,req.user.id,'diary',entries,'created_at')});
   } catch (err) {
     console.error('GET /api/admin/users/:id/diary:', err);
     res.status(500).json({ error: err.message });
@@ -11456,14 +11441,10 @@ app.get('/api/admin/users/:id/diary', requireAuth, async (req, res) => {
 // ── ADMIN: User progress (read-only) ──
 app.get('/api/admin/users/:id/progress', requireAuth, async (req, res) => {
   try {
-    if(req.user.id!==req.params.id)return res.status(403).json({error:'Scoped access required'});
-    const caller = await sql`SELECT role FROM users WHERE id = ${req.user.id}`;
-    if (!caller.length || !['superadmin', 'founder', 'specialist'].includes(caller[0].role)) {
-      return res.status(403).json({ error: 'Forbidden' });
-    }
+    if(req.user.id!==req.params.id && !(await personalAccess.grants(req.params.id,req.user.id,'progress')).length)return res.status(403).json({error:'Scoped access required'});
     const userId = req.params.id;
     const progress = await sql`SELECT * FROM course_progress WHERE user_id = ${userId}`;
-    res.json({ progress });
+    res.json({progress:await personalAccess.rows(userId,req.user.id,'progress',progress,'updated_at')});
   } catch (err) {
     console.error('GET /api/admin/users/:id/progress:', err);
     res.status(500).json({ error: err.message });
@@ -14795,6 +14776,7 @@ async function applyDomReviewSchema() {
   await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_public BOOLEAN DEFAULT false`;
   await sql`ALTER TABLE users ALTER COLUMN profile_public SET DEFAULT false`;
   await privateFiles.ensureSchema();
+  await personalAccess.ensureSchema();
   await domSocial.ensureSchema(sql);
   await domChatControls.ensureSchema(sql);
   await sql`ALTER TABLE IF EXISTS rehab_applications ADD COLUMN IF NOT EXISTS contact_name TEXT, ADD COLUMN IF NOT EXISTS contact_email TEXT`;
