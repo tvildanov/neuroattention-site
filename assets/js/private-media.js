@@ -3,6 +3,7 @@
  var urls=new Set();
  function cleanup(){urls.forEach(function(url){URL.revokeObjectURL(url);});urls.clear();}
  window.addEventListener('pagehide',cleanup);
+ window.addEventListener('dom-session-cleared',cleanup);
  window.addEventListener('storage',function(e){if(e.key==='na_token')cleanup();});
  document.addEventListener('click',async function(event){
   var link=event.target.closest('[data-private-file]');if(!link)return;
