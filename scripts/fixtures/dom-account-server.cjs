@@ -83,6 +83,8 @@ async function ddl(name) {
  for(const [email,role,human] of [['qa-owner-a@example.invalid','superadmin','nikita'],['qa-owner-b@example.invalid','superadmin','takhir'],['qa-user@example.invalid','user',null],['qa-admin@example.invalid','admin',null],['qa-specialist@example.invalid','specialist',null]]){
    await db.query('INSERT INTO users(email,password_hash,display_name,role,monad_human_id,monad_access) VALUES ($1,$2,$3,$4,$5,$6)',[email,password,email.split('@')[0],role,human,!!human]);
  }
+ const {rows:[magicUser]}=await db.query("SELECT id FROM users WHERE email='qa-user@example.invalid'");
+ await db.query("INSERT INTO dom_auth_sessions(id,user_id,expires_at,purpose,credential_hash) VALUES($1,$2,now()+interval '15 minutes','magic',$3)",[require('crypto').randomUUID(),magicUser.id,require('crypto').createHash('sha256').update('fixture-magic-only').digest('hex')]);
  // Exercise all diagnostic slots without assigning them names from the introductory test.
  const diagnostic=require(path.join(root,'api/services/dom-social')).recordCompletedDiagnostic;
  const {rows:[subject]}=await db.query("SELECT id FROM users WHERE email='qa-owner-b@example.invalid'");
@@ -103,5 +105,8 @@ async function ddl(name) {
  await db.exec(`CREATE FUNCTION fixture_observation_failure() RETURNS trigger AS $$
  BEGIN IF NEW.payload->>'label' = 'Fixture force rollback' THEN RAISE EXCEPTION 'fixture-only write failure'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql;
  CREATE TRIGGER fixture_observation_failure BEFORE INSERT ON journey_events FOR EACH ROW EXECUTE FUNCTION fixture_observation_failure();`);
+ await db.exec(`CREATE FUNCTION fixture_privacy_event_failure() RETURNS trigger AS $$
+ BEGIN IF NEW.action='grant_issued' AND NEW.subject_id=(SELECT id FROM users WHERE email='qa-admin@example.invalid') THEN RAISE EXCEPTION 'fixture privacy event failure'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql;
+ CREATE TRIGGER fixture_privacy_event_failure BEFORE INSERT ON dom_privacy_events FOR EACH ROW EXECUTE FUNCTION fixture_privacy_event_failure();`);
  console.log('ACCOUNT_FIXTURE_READY');
 })().catch(err=>{console.error(err);process.exit(1)});
