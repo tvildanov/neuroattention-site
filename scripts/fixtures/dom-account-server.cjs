@@ -85,6 +85,7 @@ async function ddl(name) {
  }
  const {rows:[magicUser]}=await db.query("SELECT id FROM users WHERE email='qa-user@example.invalid'");
  await db.query("INSERT INTO dom_auth_sessions(id,user_id,expires_at,purpose,credential_hash) VALUES($1,$2,now()+interval '15 minutes','magic',$3)",[require('crypto').randomUUID(),magicUser.id,require('crypto').createHash('sha256').update('fixture-magic-only').digest('hex')]);
+ await db.query("INSERT INTO chat_rooms(id,slug,name,created_by) SELECT 999,'fixture-former-membership','Former membership fixture',id FROM users WHERE email='qa-owner-a@example.invalid'");
  // Exercise all diagnostic slots without assigning them names from the introductory test.
  const diagnostic=require(path.join(root,'api/services/dom-social')).recordCompletedDiagnostic;
  const {rows:[subject]}=await db.query("SELECT id FROM users WHERE email='qa-owner-b@example.invalid'");
