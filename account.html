@@ -3521,6 +3521,7 @@ function naClearAuth(){
   if(typeof diaryData!=='undefined')diaryData={};
   if(typeof calEventsData!=='undefined')calEventsData={};
   if(typeof courseProgressData!=='undefined')courseProgressData={};
+  window.dispatchEvent(new Event('dom-session-cleared'));
 }
 window.addEventListener('storage',function(e){if(e.key==='na_token')window.location.reload();});
 function naAuthHeaders(){
@@ -5671,10 +5672,8 @@ document.querySelectorAll('[data-logout]').forEach(function(b){
     naAuthLoginIdle();
     naClearAuth();
     currentUser=null;viewAsUser=null;
-    document.getElementById('auth-form').reset();
-    document.getElementById('auth-error').textContent='';
-    toggleAuthMode('login');
-    showSection('auth');
+    window.location.replace(window.location.pathname);
+    return;
   });
 });
 
