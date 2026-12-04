@@ -1,8 +1,19 @@
 <!doctype html>
 <html lang="en">
 <head>
-<script src="assets/js/session-boundary.js?v=1"></script>
 <meta charset="utf-8" />
+<meta name="referrer" content="no-referrer" />
+<script data-dom-auth-bootstrap>
+(function(){
+  var url=new URL(window.location.href);
+  window.__domAuthCodes={magic:url.searchParams.get('magic'),reset:url.searchParams.get('reset')};
+  if(window.__domAuthCodes.magic||window.__domAuthCodes.reset){
+    url.searchParams.delete('magic');url.searchParams.delete('reset');
+    window.history.replaceState({},'',url.pathname+url.search+url.hash);
+  }
+})();
+</script>
+<script src="assets/js/session-boundary.js?v=1"></script>
 <script data-dom-theme-bootstrap>try{var dt=localStorage.getItem('dom_theme');document.documentElement.dataset.domTheme=dt==='light'?'light':'dark';}catch(e){document.documentElement.dataset.domTheme='dark';}document.documentElement.style.colorScheme=document.documentElement.dataset.domTheme;document.documentElement.style.backgroundColor=document.documentElement.dataset.domTheme==='light'?'#fffbf2':'#030a07';</script>
 <script>
 /* PR101: globally guard the pre-existing "IndexSizeError: arc radius is negative"
@@ -3489,8 +3500,10 @@ var PROG_LABELS = {self:'Self-Guided',guided:'Guided Program',group:'Group Progr
 // Handle magic-link login from email
 (function handleMagicLink(){
   var params = new URLSearchParams(window.location.search);
-  var magic = params.get('magic');
+  var magic = params.get('magic') || (window.__domAuthCodes&&window.__domAuthCodes.magic);
   if (magic) {
+    naClearAuth();
+    window.__domAuthCodes.magic=null;
     window.history.replaceState({}, '', window.location.pathname);
     fetch(AUTH_API + '/api/auth/magic', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({token:magic}) })
       .then(function(r){ return r.ok ? r.json() : Promise.reject(); })
@@ -5704,13 +5717,14 @@ document.getElementById('reset-form').addEventListener('submit',async function(e
   errEl.textContent='';
   if(pass.length<6){errEl.textContent='Пароль должен быть не менее 6 символов';return;}
   if(pass!==pass2){errEl.textContent='Пароли не совпадают';return;}
-  var resetToken=new URLSearchParams(window.location.search).get('reset');
+  var resetToken=(new URLSearchParams(window.location.search).get('reset') || (window.__domAuthCodes&&window.__domAuthCodes.reset));
   if(!resetToken){errEl.textContent='Недействительная ссылка';return;}
   try {
     var resp=await fetch(AUTH_API+'/api/auth/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:resetToken,password:pass})});
     var data=await resp.json();
     if(!resp.ok){errEl.textContent=data.error||'Ошибка сброса пароля';return;}
     // Success — redirect to login
+    window.__domAuthCodes.reset=null;
     window.history.replaceState({},'',window.location.pathname);
     toggleAuthMode('login');
     document.getElementById('auth-error').textContent='';
@@ -5727,8 +5741,9 @@ document.getElementById('reset-form').addEventListener('submit',async function(e
 // ── Auto-login on page load ──
 (async function(){
   // Check for ?reset=TOKEN
-  var resetToken=new URLSearchParams(window.location.search).get('reset');
+  var resetToken=(new URLSearchParams(window.location.search).get('reset') || (window.__domAuthCodes&&window.__domAuthCodes.reset));
   if(resetToken){
+    naClearAuth();
     showSection('auth');
     toggleAuthMode('reset');
     return;
