@@ -626,6 +626,7 @@
       if (atts && atts.length) {
         attHtml = '<div class="monad-msg-atts">' + atts.map(function (a) {
           var url = a.url || a.href || '';
+          if (/^\/api\/private-files\/[a-f0-9-]{36}$/.test(url)) return '<a href="#" data-private-file="'+esc(url)+'">'+esc(a.name||a.filename||'file')+'</a>';
           if (!/^https:\/\//i.test(url)) return esc(a.name || a.filename || 'file');
           var name = a.name || a.filename || 'file';
           var isImg = /^image\//.test(a.mime || '') || /\.(png|jpe?g|gif|webp)$/i.test(name);
