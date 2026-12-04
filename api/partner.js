@@ -82,7 +82,7 @@ function install(app,{sql,requireAuth,signToken,hashPassword,mailReady,deliver,s
   if(!users.length){const password=await hashPassword(crypto.randomBytes(32).toString('hex'));await sql`INSERT INTO users(email,password_hash,display_name,role) VALUES(${challenge.email},${password},${challenge.display_name},'user') ON CONFLICT(email) DO NOTHING`;users=await sql`SELECT id,email,display_name,role,avatar_url FROM users WHERE LOWER(email)=${challenge.email}`;}
   if(users.length!==1)return error(res,409,'account_conflict');const user=users[0];
   await sql`INSERT INTO partner_email_proofs(user_id,email) VALUES(${user.id},${challenge.email}) ON CONFLICT(user_id) DO UPDATE SET email=EXCLUDED.email,verified_at=now()`;
-  res.json({token:signToken(user),user});
+  res.json({token:await signToken(user),user});
  }));
  app.get('/api/partner/me',...auth,wrap(async(req,res)=>{
   const user=req.partnerUser,access=await permissions(user),proof=await sql`SELECT verified_at FROM partner_email_proofs WHERE user_id=${user.id} AND email=LOWER(${user.email})`;
