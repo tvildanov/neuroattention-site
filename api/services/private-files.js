@@ -6,8 +6,9 @@ function install(app,{sql,requireAuth,put,get,remove,bucket}) {
   await sql`CREATE TABLE IF NOT EXISTS dom_private_files (
    id UUID PRIMARY KEY,owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
    context_kind TEXT NOT NULL,context_id TEXT NOT NULL,object_key TEXT NOT NULL UNIQUE,
-   filename TEXT NOT NULL,mime_type TEXT NOT NULL,size_bytes BIGINT NOT NULL,sha256 TEXT NOT NULL,
+   bucket TEXT,filename TEXT NOT NULL,mime_type TEXT NOT NULL,size_bytes BIGINT NOT NULL,sha256 TEXT NOT NULL,
    state TEXT NOT NULL DEFAULT 'pending',created_at TIMESTAMPTZ NOT NULL DEFAULT now(),deleted_at TIMESTAMPTZ)`;
+  await sql`ALTER TABLE dom_private_files ADD COLUMN IF NOT EXISTS bucket TEXT`;
  }
  async function save({owner,kind,context,name,mime,buffer}){
   if(!bucket())throw Error('Private storage unavailable');
@@ -19,8 +20,8 @@ function install(app,{sql,requireAuth,put,get,remove,bucket}) {
      (mime==='image/jpeg'&&!(prefix[0]===255&&prefix[1]===216))||
      (mime.endsWith('/webm')&&!prefix.subarray(0,4).equals(Buffer.from([26,69,223,163]))))throw Error('File content does not match type');
   const id=crypto.randomUUID(),key='private/'+owner+'/'+id;
-  await sql`INSERT INTO dom_private_files(id,owner_id,context_kind,context_id,object_key,filename,mime_type,size_bytes,sha256)
-   VALUES(${id},${owner},${kind},${String(context)},${key},${String(name).slice(0,160)},${mime},${buffer.length},${crypto.createHash('sha256').update(buffer).digest('hex')})`;
+  await sql`INSERT INTO dom_private_files(id,owner_id,context_kind,context_id,object_key,bucket,filename,mime_type,size_bytes,sha256)
+   VALUES(${id},${owner},${kind},${String(context)},${key},${bucket()},${String(name).slice(0,160)},${mime},${buffer.length},${crypto.createHash('sha256').update(buffer).digest('hex')})`;
   try {
    await put(key,buffer,mime);
    await sql`UPDATE dom_private_files SET state='ready' WHERE id=${id}`;
@@ -28,10 +29,10 @@ function install(app,{sql,requireAuth,put,get,remove,bucket}) {
   }catch(e){await sql`UPDATE dom_private_files SET state='failed' WHERE id=${id}`;throw Error('Private upload failed; retry required');}
  }
  async function eraseForOwner(owner){
-  const files=await sql`UPDATE dom_private_files SET state='deleting' WHERE owner_id=${owner} RETURNING id,object_key`;
+  const files=await sql`UPDATE dom_private_files SET state='deleting' WHERE owner_id=${owner} RETURNING id,object_key,bucket`;
   for(const file of files){
-   if(!bucket())throw Error('Private deletion awaiting storage');
-   await remove(file.object_key); // failure preserves registry and retries on next deletion attempt
+   if(!bucket()||!file.bucket)throw Error('Private deletion awaiting storage metadata');
+   await remove(file.object_key,file.bucket); // failure preserves registry and retries on next deletion attempt
    await sql`DELETE FROM dom_private_files WHERE id=${file.id} AND owner_id=${owner}`;
   }
  }
@@ -44,7 +45,8 @@ function install(app,{sql,requireAuth,put,get,remove,bucket}) {
     const member=await sql`SELECT 1 FROM chat_room_members WHERE room_id=${Number(file.context_id)} AND user_id=${req.user.id}`;
     if(!member.length)return res.sendStatus(404);
    }else if(file.owner_id!==req.user.id)return res.sendStatus(404);
-   const result=await get(file.object_key,req.headers.range);
+   if(!file.bucket)return res.sendStatus(503);
+   const result=await get(file.object_key,req.headers.range,file.bucket);
    res.set({'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Type':file.mime_type,'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.filename),'Accept-Ranges':'bytes'});
    if(result.ContentRange)res.status(206).set('Content-Range',result.ContentRange);
    if(result.ContentLength!==undefined)res.set('Content-Length',String(result.ContentLength));
