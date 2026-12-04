@@ -72,6 +72,9 @@ server.stdout.on('data',async chunk=>{
   for(let i=0;i<21;i++)limited=await call('POST','/api/auth/login',null,{email:'qa-specialist@example.invalid',password:'wrong-fixture-password'});
   assert.equal(limited.status,429);
   assert.equal((await call('POST','/api/auth/forgot',null,{email:'qa-specialist@example.invalid'})).status,200,'login limits must not share the mounted route key with recovery');
+  const recordingRoom=await call('POST','/api/admin/chat/rooms',owner.token,{slug:'synthetic-recording-'+crypto.randomUUID(),name:'Synthetic recording ACL',member_ids:[other.user.id]}).then(r=>r.json());
+  const recording=new FormData();recording.append('file',new Blob([Buffer.from([26,69,223,163,0,0,0,0])],{type:'video/webm'}),'fixture.webm');
+  assert.equal((await fetch(base+'/api/chat/rooms/'+recordingRoom.room.id+'/recordings',{method:'POST',headers:{Authorization:'Bearer '+stranger.token},body:recording})).status,403,'an administrative role does not authorize uploads into another room');
   const old=owner.token;
   assert.equal((await call('POST','/api/auth/logout',old,{})).status,200);
   assert.equal((await call('GET','/api/auth/me',old)).status,401);
