@@ -10,9 +10,10 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
   const page=await browser.newPage();
   const bootstrap=html.match(/<script data-dom-auth-bootstrap>([\s\S]*?)<\/script>/)[1];
   await page.route('https://fixture.invalid/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><script>'+bootstrap+'</script></head><body></body></html>'}));
+  await page.addInitScript(()=>{localStorage.setItem('na_diary_data','synthetic-old-account');localStorage.setItem('dom_theme','light');});
   await page.goto('https://fixture.invalid/account.html?magic=fixture-magic&reset=fixture-reset&keep=1');
-  const codes=await page.evaluate(()=>({href:location.href,codes:window.__domAuthCodes}));
-  assert.equal(codes.href,'https://fixture.invalid/account.html?keep=1');assert.equal(codes.codes.magic,'fixture-magic');assert.equal(codes.codes.reset,'fixture-reset');
+  const codes=await page.evaluate(()=>({href:location.href,codes:window.__domAuthCodes,legacy:localStorage.getItem('na_diary_data'),theme:localStorage.getItem('dom_theme')}));
+  assert.equal(codes.href,'https://fixture.invalid/account.html?keep=1');assert.equal(codes.codes.magic,'fixture-magic');assert.equal(codes.codes.reset,'fixture-reset');assert.equal(codes.legacy,null);assert.equal(codes.theme,'light');
   await page.setContent('<div id="events"></div><table><tbody id="signups"></tbody></table>');
   const result=await page.evaluate(({calendar,signups})=>{
    window.marker=0;
