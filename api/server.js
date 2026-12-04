@@ -3270,11 +3270,12 @@ app.use(['/api/auth/login','/api/auth/register','/api/auth/forgot','/api/auth/re
  if(req.method!=='POST')return next();
  try {
   const identity=String(req.body?.email||req.body?.token||req.socket.remoteAddress||'unknown').trim().toLowerCase();
-  const key=crypto.createHmac('sha256',JWT_SECRET).update(req.path+'|'+identity).digest('hex');
+  const route=String(req.baseUrl||req.path).toLowerCase();
+  const key=crypto.createHmac('sha256',JWT_SECRET).update(route+'|'+identity).digest('hex');
   const [counter]=await sql`INSERT INTO dom_auth_limits(key,attempts,expires_at) VALUES(${key},1,now()+interval '15 minutes')
    ON CONFLICT(key) DO UPDATE SET attempts=CASE WHEN dom_auth_limits.expires_at<now() THEN 1 ELSE dom_auth_limits.attempts+1 END,
    expires_at=CASE WHEN dom_auth_limits.expires_at<now() THEN now()+interval '15 minutes' ELSE dom_auth_limits.expires_at END RETURNING attempts`;
-  if(counter.attempts>(req.path.includes('register')?100:20))return res.status(429).set('Retry-After','900').json({error:'Try again later'});
+  if(counter.attempts>(route.includes('register')?100:20))return res.status(429).set('Retry-After','900').json({error:'Try again later'});
   next();
  }catch{res.status(503).json({error:'Sign-in protection unavailable'});}
 });
