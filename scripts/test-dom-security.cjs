@@ -75,6 +75,13 @@ server.stdout.on('data',async chunk=>{
   const recordingRoom=await call('POST','/api/admin/chat/rooms',owner.token,{slug:'synthetic-recording-'+crypto.randomUUID(),name:'Synthetic recording ACL',member_ids:[other.user.id]}).then(r=>r.json());
   const recording=new FormData();recording.append('file',new Blob([Buffer.from([26,69,223,163,0,0,0,0])],{type:'video/webm'}),'fixture.webm');
   assert.equal((await fetch(base+'/api/chat/rooms/'+recordingRoom.room.id+'/recordings',{method:'POST',headers:{Authorization:'Bearer '+stranger.token},body:recording})).status,403,'an administrative role does not authorize uploads into another room');
+  assert.equal((await call('POST','/api/chat/rooms/'+recordingRoom.room.id+'/messages',owner.token,{body:'Synthetic private room summary'})).status,201);
+  const strangerRooms=await call('GET','/api/chat/rooms',stranger.token).then(r=>r.json());
+  assert.equal(strangerRooms.rooms.some(r=>r.id===recordingRoom.room.id),false,'room summaries must also require membership');
+  assert.equal((await call('GET','/api/rtc/999/signals',owner.token)).status,403,'a former room creator is not an active participant');
+  assert.equal((await call('POST','/api/rtc/999/signal',owner.token,{kind:'subscribe',payload:{}})).status,403);
+  assert.equal((await call('POST','/api/rtc/'+recordingRoom.room.id+'/signal',owner.token,{kind:'offer',payload:{fixture:true},to_id:other.user.id})).status,200);
+  const signals=await call('GET','/api/rtc/'+recordingRoom.room.id+'/signals?since=2000-01-01T00:00:00Z',other.token);assert.equal(signals.status,200);assert.equal((await signals.json()).signals.length,1);
   const old=owner.token;
   assert.equal((await call('POST','/api/auth/logout',old,{})).status,200);
   assert.equal((await call('GET','/api/auth/me',old)).status,401);
