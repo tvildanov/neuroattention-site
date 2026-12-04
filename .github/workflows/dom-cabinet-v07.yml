@@ -18,6 +18,10 @@ on:
       - 'scripts/test-monad-cross.cjs'
       - 'scripts/fixtures/dom-account-server.cjs'
       - '.github/workflows/dom-cabinet-v07.yml'
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:
