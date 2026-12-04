@@ -45,3 +45,9 @@ This register uses only IDs from the confidential brief and avoids reproducing s
 | 17 | Partial | Service credential cannot impersonate a user; complete provider/agent retrieval and consent review |
 | 18 | Open | Enforced participant recording consent and revocation |
 | 19 | Implemented; access-purpose checks pass locally | Complete magic-link and email browser lifecycle |
+
+## Candidate containment limits
+
+Private staff summary views remain limited pending the service-access/step-up workflow. Legacy recording URLs are not offered as a direct download; legacy medical URL rows require migration. These restrictions do not remove stored data and are not final resolution of the corresponding findings.
+
+The private-file client currently fetches a whole object into a local Blob for viewing. Large recording/mobile playback still needs an appropriate session-bound streaming/ticket flow and a real media browser check. Owner audio has a separate bounded-file path and range regression. Main sensitive plaintext caches are disabled pending an explicit, isolated offline mode; the remaining queues/IndexedDB consumers still require review. Candidate uploads preserve the offered common image and UTF-8 text formats while rejecting active filename types.
