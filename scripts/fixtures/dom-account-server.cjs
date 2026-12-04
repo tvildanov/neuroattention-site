@@ -63,6 +63,7 @@ async function ddl(name) {
  await db.exec('ALTER TABLE chat_rooms ADD COLUMN dm_thread_id INTEGER UNIQUE REFERENCES dm_threads(id) ON DELETE CASCADE');
  await db.exec(fs.readFileSync(path.join(migrations,'022_family_dependents.sql'),'utf8'));
  await db.exec('ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ');
+ await db.exec(fs.readFileSync(path.join(migrations,'079_privacy_sessions_access.sql'),'utf8'));
  require(path.join(root,'api/server.js'));
  const base='http://127.0.0.1:'+config.PORT;
  for(let attempt=0;attempt<50;attempt++){
@@ -79,7 +80,7 @@ async function ddl(name) {
  await db.query('DELETE FROM users WHERE id=$1',[bootstrap]);
  const bcrypt=require(path.join(root,'api/node_modules/bcryptjs'));
  const password=await bcrypt.hash('local-scenario-password',10);
- for(const [email,role,human] of [['qa-owner-a@example.invalid','superadmin','nikita'],['qa-owner-b@example.invalid','superadmin','takhir'],['qa-user@example.invalid','user',null],['qa-admin@example.invalid','admin',null]]){
+ for(const [email,role,human] of [['qa-owner-a@example.invalid','superadmin','nikita'],['qa-owner-b@example.invalid','superadmin','takhir'],['qa-user@example.invalid','user',null],['qa-admin@example.invalid','admin',null],['qa-specialist@example.invalid','specialist',null]]){
    await db.query('INSERT INTO users(email,password_hash,display_name,role,monad_human_id,monad_access) VALUES ($1,$2,$3,$4,$5,$6)',[email,password,email.split('@')[0],role,human,!!human]);
  }
  // Exercise all diagnostic slots without assigning them names from the introductory test.
