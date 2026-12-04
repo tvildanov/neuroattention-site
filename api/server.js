@@ -11,7 +11,7 @@ const app = express();
 const PORT = process.env.PORT || 3001;
 const JWT_SECRET = process.env.JWT_SECRET;
 const BCRYPT_ROUNDS = 10;
-const TOKEN_EXPIRY = '30d';
+const TOKEN_EXPIRY = '12h'; // bounded, revocable bearer session; refresh-cookie migration remains separate
 const SUPERADMIN_EMAILS = (process.env.SUPERADMIN_EMAILS || '').split(',').map(e => e.trim().toLowerCase()).filter(Boolean);
 const SUPERADMIN_LIMIT = 2;
 
@@ -88,13 +88,14 @@ async function sendConfirmationEmail(email, product, sessionId) {
     const sql2 = neon(process.env.DATABASE_URL);
     const users = await sql2`SELECT id FROM users WHERE email = ${email.toLowerCase()} LIMIT 1`;
     if (users.length > 0) {
-      const magicToken = jwt.sign({ id: users[0].id, email: email.toLowerCase() }, JWT_SECRET, { expiresIn: '7d' });
+      const magicToken = crypto.randomBytes(32).toString('hex');
+      await sql`INSERT INTO dom_auth_sessions(id,user_id,expires_at,purpose,credential_hash) VALUES (${crypto.randomUUID()},${users[0].id},now()+interval '15 minutes','magic',${crypto.createHash('sha256').update(magicToken).digest('hex')})`;
       const magicUrl = `${FRONTEND_URL}/account.html?magic=${magicToken}`;
       magicLinkHtml = `
         <div style="background:#0a1a18;border:1px solid #00e5ff44;border-radius:12px;padding:20px;margin:20px 0;text-align:center;">
           <p style="margin:0 0 12px;font-size:15px;color:#e8eaed;font-weight:600;">Войти в личный кабинет</p>
           <a href="${magicUrl}" style="display:inline-block;padding:12px 32px;background:#00e5ff;color:#0a0a0a;text-decoration:none;border-radius:8px;font-weight:600;font-size:15px;">Открыть кабинет</a>
-          <p style="margin:12px 0 0;font-size:12px;color:#999;">Ссылка действительна 7 дней. Для постоянного доступа установите пароль в кабинете.</p>
+          <p style="margin:12px 0 0;font-size:12px;color:#999;">Ссылка одноразовая и действует 15 минут. Для постоянного доступа установите пароль в кабинете.</p>
         </div>`;
     }
   } catch (e) {
@@ -175,15 +176,19 @@ function normalizeLabel(label) {
   return vocabAliases[norm] || norm;
 }
 
+app.disable('x-powered-by');
+app.use((req,res,next)=>{
+  res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Cache-Control':'private, no-store'});
+  next();
+});
+
 app.use(cors({
   origin: [
     'https://neuroattention.org',
     'https://www.neuroattention.org',
     'https://dom.institute',
     'https://www.dom.institute',
-    /\.github\.io$/,
-    'http://localhost:8080',
-    'http://127.0.0.1:8080'
+    ...(process.env.NODE_ENV==='development'?['http://localhost:8080','http://127.0.0.1:8080']:[])
   ],
   allowedHeaders: ['Content-Type', 'Authorization']
 }));
@@ -3220,33 +3225,32 @@ async function requireAuth(req, res, next) {
   }
   const token = authHeader.slice(7);
 
-  // MONAD read-only: only GET, mapped to a privileged read principal
+  // Service credentials must never impersonate a founder or a user session.
   if (MONAD_READONLY_TOKEN && token === MONAD_READONLY_TOKEN) {
-    if (req.method !== 'GET') {
-      return res.status(403).json({ error: 'MONAD token is read-only' });
-    }
-    const principal = await getMonadPrincipal();
-    if (!principal) return res.status(503).json({ error: 'No admin principal' });
-    req.user = { id: principal.id, email: principal.email };
-    req.monadReadonly = true;
-    return next();
+    return res.status(403).json({ error: 'User session required' });
   }
-
   try {
-    const payload = jwt.verify(token, JWT_SECRET);
-    req.user = { id: payload.sub, email: payload.email };
-    next();
+    const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'], issuer: 'dom-api', audience: 'dom-account' });
+    if (payload.purpose !== 'access' || !payload.sub || !payload.jti) throw new Error('Wrong token purpose');
+    const rows = await sql`SELECT u.id, u.email, u.role FROM users u
+      JOIN dom_auth_sessions s ON s.user_id=u.id
+      WHERE u.id=${payload.sub} AND u.deleted_at IS NULL AND s.id=${payload.jti}
+        AND s.revoked_at IS NULL AND s.expires_at>now() AND s.purpose='access'`;
+    if (!rows.length) return res.status(401).json({ error: 'Session expired; sign in again' });
+    req.user = rows[0]; req.sessionId = payload.jti;
+    res.set('Cache-Control', 'private, no-store');
+    return next();
   } catch (err) {
-    return res.status(401).json({ error: 'Invalid or expired token' });
+    return res.status(401).json({ error: 'Invalid or expired session' });
   }
 }
 
-function signToken(user) {
-  return jwt.sign(
-    { sub: user.id, email: user.email },
-    JWT_SECRET,
-    { expiresIn: TOKEN_EXPIRY }
-  );
+async function signToken(user) {
+  const id=crypto.randomUUID();
+  await sql`INSERT INTO dom_auth_sessions (id,user_id,expires_at)
+    VALUES (${id},${user.id},now()+interval '12 hours')`;
+  return jwt.sign({sub:user.id,email:user.email,purpose:'access'},JWT_SECRET,
+    {algorithm:'HS256',issuer:'dom-api',audience:'dom-account',jwtid:id,expiresIn:TOKEN_EXPIRY});
 }
 
 // Isolated partner intake; shares JWT signing and SMTP but verifies email before account creation.
@@ -3270,6 +3274,34 @@ app.get('/api/auth/handle-availability', async (req,res)=>{
   }catch{res.sendStatus(503);}
 });
 
+// Shared database counters work across replicas; never trust client-forwarded IP headers.
+app.use(['/api/auth/login','/api/auth/register','/api/auth/forgot','/api/auth/reset','/api/auth/magic'],async(req,res,next)=>{
+ if(req.method!=='POST')return next();
+ try {
+  const identity=String(req.body?.email||req.body?.token||req.socket.remoteAddress||'unknown').trim().toLowerCase();
+  const key=crypto.createHmac('sha256',JWT_SECRET).update(req.path+'|'+identity).digest('hex');
+  const [counter]=await sql`INSERT INTO dom_auth_limits(key,attempts,expires_at) VALUES(${key},1,now()+interval '15 minutes')
+   ON CONFLICT(key) DO UPDATE SET attempts=CASE WHEN dom_auth_limits.expires_at<now() THEN 1 ELSE dom_auth_limits.attempts+1 END,
+   expires_at=CASE WHEN dom_auth_limits.expires_at<now() THEN now()+interval '15 minutes' ELSE dom_auth_limits.expires_at END RETURNING attempts`;
+  if(counter.attempts>(req.path.includes('register')?100:20))return res.status(429).set('Retry-After','900').json({error:'Try again later'});
+  next();
+ }catch{res.status(503).json({error:'Sign-in protection unavailable'});}
+});
+
+// One-time magic credential exchange; magic credentials are never access tokens.
+app.post('/api/auth/magic', async(req,res)=>{
+  try {
+    const hash=crypto.createHash('sha256').update(String(req.body.token||'')).digest('hex');
+    const rows=await sql`WITH consumed AS (
+      UPDATE dom_auth_sessions SET revoked_at=now() WHERE credential_hash=${hash}
+        AND purpose='magic' AND revoked_at IS NULL AND expires_at>now() RETURNING user_id
+    ) SELECT u.id,u.email FROM users u JOIN consumed c ON c.user_id=u.id WHERE u.deleted_at IS NULL`;
+    if(!rows.length)return res.status(401).json({error:'Invalid or expired link'});
+    const token=await signToken(rows[0]);
+    res.set('Cache-Control','no-store').json({token,user:rows[0]});
+  } catch {res.status(503).json({error:'Sign-in unavailable'});}
+});
+
 // Register
 app.post('/api/auth/register', async (req, res) => {
   try {
@@ -3291,7 +3323,7 @@ app.post('/api/auth/register', async (req, res) => {
     email = email.toLowerCase().trim();
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
-    const existing = await sql`SELECT id FROM users WHERE LOWER(email) = ${email}`;
+    const existing = await sql`SELECT id FROM users WHERE LOWER(email) = ${email} AND deleted_at IS NULL`;
     if (existing.length) return res.status(409).json({ error: 'Email already registered' });
 
     // An unverified email must never grant a privileged role.
@@ -3306,7 +3338,7 @@ app.post('/api/auth/register', async (req, res) => {
     ) SELECT new_user.* FROM new_user JOIN claimed ON claimed.user_id=new_user.id`;
     const user = inserted[0];
     // Privileged identity links require explicit administrative verification.
-    const token = signToken(user);
+    const token = await signToken(user);
 
     res.status(201).json({
       token,
@@ -3336,7 +3368,7 @@ app.post('/api/auth/login', async (req, res) => {
     const rows = await sql`
       SELECT id, email, password_hash, display_name, phone, role, avatar_url,
              monad_human_id, monad_access
-      FROM users WHERE LOWER(email) = ${email}
+      FROM users WHERE LOWER(email) = ${email} AND deleted_at IS NULL
     `;
     if (!rows.length) return res.status(401).json({ error: 'Invalid email or password' });
 
@@ -3347,7 +3379,7 @@ app.post('/api/auth/login', async (req, res) => {
     // Update last_login_at
     await sql`UPDATE users SET last_login_at = now() WHERE id = ${user.id}`;
 
-    const token = signToken(user);
+    const token = await signToken(user);
     const monadTab = ['superadmin', 'founder', 'admin'].includes(user.role) || !!user.monad_access;
     res.json({
       token,
@@ -3496,9 +3528,16 @@ app.post('/api/users/me/avatar/preset', requireAuth, async (req, res) => {
   }
 });
 
-// Logout (placeholder for future token blacklist)
-app.post('/api/auth/logout', (req, res) => {
-  res.json({ ok: true });
+// A logout invalidates the server session immediately, including other tabs.
+app.post('/api/auth/logout', requireAuth, async (req, res) => {
+  try {
+    await sql`UPDATE dom_auth_sessions SET revoked_at=now() WHERE id=${req.sessionId} AND user_id=${req.user.id}`;
+    res.json({ok:true});
+  } catch { res.status(503).json({error:'Logout could not be confirmed'}); }
+});
+app.post('/api/auth/logout-all', requireAuth, async (req,res)=>{
+  try { await sql`UPDATE dom_auth_sessions SET revoked_at=now() WHERE user_id=${req.user.id}`; res.json({ok:true}); }
+  catch { res.status(503).json({error:'Logout could not be confirmed'}); }
 });
 
 // ══════════════════════════════════════════════════════════════════
@@ -3632,11 +3671,12 @@ app.get('/api/me/medical-files/:id/download', requireAuth, async (req, res) => {
     if (!file) return res.status(404).json({ error: 'File not found' });
     if (file.user_id !== req.user.id) {
       const [caller] = await sql`SELECT role FROM users WHERE id = ${req.user.id}`;
-      if (!caller || caller.role !== 'superadmin') return res.status(403).json({ error: 'Forbidden' });
+      return res.status(403).json({ error: 'Scoped access required' });
     }
     if (!r2MedicalConfigured || !r2Client) return res.status(503).json({ error: 'Medical storage not configured' });
     // Legacy safety: if an old row stored a full URL, use it directly; else sign the KEY.
-    const url = /^https?:\/\//i.test(file.storage_url) ? file.storage_url : await signMedicalGet(file.storage_url, 900);
+    if (/^https?:\/\//i.test(file.storage_url)) return res.status(409).json({error:'Private migration required'});
+    const url = await signMedicalGet(file.storage_url, 60);
     // A plain <a href> can't carry the Bearer token, so the UI fetches ?format=json
     // (authenticated) and window.open()s the returned short-lived signed URL. The bare
     // 302 remains the default for any direct/programmatic use.
@@ -3660,6 +3700,7 @@ app.delete('/api/me/medical-files/:id', requireAuth, async (req, res) => {
 // GET /api/admin/users/:id/diagnoses (superadmin) — view a user's claimed diagnoses
 app.get('/api/admin/users/:id/diagnoses', requireAuth, async (req, res) => {
   try {
+    if(req.user.id!==req.params.id)return res.status(403).json({error:'Scoped access required'});
     const caller = await requireSuperadmin(req, res); if (!caller) return;
     const rows = await sql`
       SELECT d.id, d.diagnosis_slug, d.diagnosed_at, d.notes, d.created_at,
@@ -3800,7 +3841,7 @@ app.post('/api/auth/forgot', async (req, res) => {
     email = email.toLowerCase().trim();
 
     // Always return 200 to prevent email enumeration
-    const rows = await sql`SELECT id FROM users WHERE LOWER(email) = ${email}`;
+    const rows = await sql`SELECT id FROM users WHERE LOWER(email) = ${email} AND deleted_at IS NULL`;
     if (!rows.length) return res.json({ ok: true });
 
     const userId = rows[0].id;
@@ -3809,14 +3850,10 @@ app.post('/api/auth/forgot', async (req, res) => {
 
     await sql`
       INSERT INTO password_resets (token, user_id, expires_at)
-      VALUES (${token}, ${userId}, ${expiresAt.toISOString()})
+      VALUES (${crypto.createHash('sha256').update(token).digest('hex')}, ${userId}, ${expiresAt.toISOString()})
     `;
 
     const emailResult = await sendResetEmail(email, token);
-    // In dev mode (no RESEND_API_KEY), return token in response so forgot-password works without email
-    if (emailResult && emailResult.dev) {
-      return res.json({ ok: true, dev: true, resetToken: token });
-    }
     res.json({ ok: true });
   } catch (err) {
     console.error('POST /api/auth/forgot:', err);
@@ -3831,20 +3868,19 @@ app.post('/api/auth/reset', async (req, res) => {
     if (!token || !password) return res.status(400).json({ error: 'Token and password required' });
     if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
 
-    const rows = await sql`
-      SELECT token, user_id, expires_at, used
-      FROM password_resets WHERE token = ${token}
-    `;
-    if (!rows.length) return res.status(400).json({ error: 'Invalid or expired reset link' });
-
-    const reset = rows[0];
-    if (reset.used) return res.status(400).json({ error: 'This reset link has already been used' });
-    if (new Date(reset.expires_at) < new Date()) return res.status(400).json({ error: 'Reset link has expired' });
-
+    const hash=crypto.createHash('sha256').update(String(token)).digest('hex');
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-
-    await sql`UPDATE users SET password_hash = ${passwordHash} WHERE id = ${reset.user_id}`;
-    await sql`UPDATE password_resets SET used = true WHERE token = ${token}`;
+    // Consume, change password and revoke all sessions/other reset codes in one SQL statement.
+    const rows=await sql`WITH consumed AS (
+      UPDATE password_resets SET used=true WHERE token=${hash} AND used=false AND expires_at>now()
+      RETURNING user_id
+    ), changed AS (
+      UPDATE users SET password_hash=${passwordHash} WHERE id IN (SELECT user_id FROM consumed)
+        AND deleted_at IS NULL RETURNING id
+    ), resets AS (
+      UPDATE password_resets SET used=true WHERE user_id IN (SELECT id FROM changed) AND token<>${hash}
+    ) SELECT id FROM changed`;
+    if(!rows.length)return res.status(400).json({error:'Invalid or expired reset link'});
 
     res.json({ ok: true });
   } catch (err) {
@@ -3979,25 +4015,27 @@ app.post('/api/pointab/audio', requireAuth, async (req, res) => {
   }
 });
 
-// Stream audio (public — entry_id is UUID, not guessable)
-app.get('/api/pointab/audio/:entryId', async (req, res) => {
+// Private audio: every network request authenticates the current owner session.
+app.get('/api/pointab/audio/:entryId', requireAuth, async (req, res) => {
   try {
-    const rows = await sql`
-      SELECT audio_data, mime_type, size_bytes FROM point_ab_audio
-      WHERE entry_id = ${req.params.entryId}
-      ORDER BY created_at DESC LIMIT 1
-    `;
-    if (!rows.length) return res.status(404).json({ error: 'No audio' });
-
-    const row = rows[0];
-    res.setHeader('Content-Type', row.mime_type);
-    res.setHeader('Content-Length', row.size_bytes);
-    const buf = Buffer.from(row.audio_data, 'hex');
+    const rows=await sql`SELECT a.audio_data,a.mime_type FROM point_ab_audio a
+      JOIN point_ab_entries e ON e.id=a.entry_id
+      WHERE a.entry_id=${req.params.entryId} AND e.user_id=${req.user.id}
+      ORDER BY a.created_at DESC LIMIT 1`;
+    if(!rows.length)return res.status(404).json({error:'No audio'});
+    const row=rows[0], buf=(Buffer.isBuffer(row.audio_data)||ArrayBuffer.isView(row.audio_data))?Buffer.from(row.audio_data):Buffer.from(String(row.audio_data).replace(/^\\x/,''),'hex');
+    const mime=/^audio\/(webm|ogg|mpeg|mp4|wav)(;.*)?$/.test(row.mime_type||'')?row.mime_type:'application/octet-stream';
+    res.set({'Content-Type':mime,'Accept-Ranges':'bytes','X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store'});
+    if(req.headers.range){
+      const m=/^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
+      if(!m||(!m[1]&&!m[2]))return res.status(416).set('Content-Range','bytes */'+buf.length).end();
+      const start=m[1]?Number(m[1]):Math.max(0,buf.length-Number(m[2]));
+      const end=m[1]?(m[2]?Math.min(Number(m[2]),buf.length-1):buf.length-1):buf.length-1;
+      if(start>end||start>=buf.length)return res.status(416).set('Content-Range','bytes */'+buf.length).end();
+      return res.status(206).set('Content-Range',`bytes ${start}-${end}/${buf.length}`).send(buf.subarray(start,end+1));
+    }
     res.send(buf);
-  } catch (err) {
-    console.error('GET /api/pointab/audio/:entryId:', err);
-    res.status(500).json({ error: 'Internal error' });
-  }
+  } catch { res.status(500).json({error:'Audio unavailable'}); }
 });
 
 // ── CALENDAR REMINDERS (require auth) ──
@@ -5230,6 +5268,7 @@ async function requireMonadAccess(req, res) {
 // Cascade hard-delete of one user's data + the row. Best-effort per table so a
 // missing table never aborts the whole purge. Used by the cron after 1h.
 async function hardDeleteUser(userId) {
+  await privateFiles.eraseForOwner(userId);
   const del = async (p) => { try { await p; } catch (e) {} };
   await del(sql`DELETE FROM nm_links WHERE user_id = ${userId}`);
   await del(sql`DELETE FROM nm_nodes WHERE user_id = ${userId}`);
@@ -5344,7 +5383,7 @@ app.delete('/api/admin/user', requireAuth, async (req, res) => {
     const caller = await requireSuperadmin(req, res); if (!caller) return;
     const email = String((req.body && req.body.email) || '').toLowerCase().trim();
     if (!email) return res.status(400).json({ error: 'Email required' });
-    const [target] = await sql`SELECT id, role FROM users WHERE LOWER(email) = ${email}`;
+    const [target] = await sql`SELECT id, role FROM users WHERE LOWER(email) = ${email} AND deleted_at IS NULL`;
     if (!target) return res.status(404).json({ error: 'User not found' });
     if (String(target.id) === String(caller.id)) return res.status(400).json({ error: 'Cannot delete yourself' });
     if (target.role === 'superadmin') return res.status(400).json({ error: 'Cannot delete another superadmin' });
@@ -5923,17 +5962,9 @@ function rehabRateLimit(req, res, next) {
 }
 
 // Optional auth — extracts user_id if token present, but doesn't require it
-function optionalAuth(req, res, next) {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    try {
-      const decoded = jwt.verify(authHeader.split(' ')[1], JWT_SECRET);
-      req.user = decoded;
-    } catch (e) {
-      // Token invalid — proceed without user
-    }
-  }
-  next();
+function optionalAuth(req,res,next) {
+  if(!req.headers.authorization)return next();
+  return requireAuth(req,res,next);
 }
 
 // POST /api/rehab/apply — public (rate-limited), optional auth
@@ -6255,6 +6286,13 @@ async function putR2(bucket, key, buffer, contentType) {
   }));
 }
 
+const privateFiles=require('./services/private-files').install(app,{sql,requireAuth,
+  bucket:()=>r2MedicalConfigured&&r2Client?R2_BUCKET_MEDICAL:null,
+  put:(key,buffer,mime)=>putR2(R2_BUCKET_MEDICAL,key,buffer,mime),
+  remove:(key)=>{const {DeleteObjectCommand}=require('@aws-sdk/client-s3');return r2Client.send(new DeleteObjectCommand({Bucket:R2_BUCKET_MEDICAL,Key:key}));},
+  get:(key,range)=>{const {GetObjectCommand}=require('@aws-sdk/client-s3');return r2Client.send(new GetObjectCommand({Bucket:R2_BUCKET_MEDICAL,Key:key,...(range?{Range:range}:{})}));}
+});
+
 // Upload to the PUBLIC bucket — returns public URL on success
 async function uploadToR2(key, buffer, contentType) {
   await putR2(R2_BUCKET_PUBLIC, key, buffer, contentType);
@@ -6288,18 +6326,9 @@ async function storeMediaAsset(key, buffer, contentType, commitMessage, kind) {
     await putR2(R2_BUCKET_MEDICAL, key, buffer, contentType);
     return { key: key.replace(/^\/+/, ''), bucket: 'medical', backend: 'r2' };
   }
-  if (r2Client && r2Configured) {
-    try {
-      const url = await uploadToR2(key, buffer, contentType);
-      return { url, backend: 'r2', key, bucket: 'public' };
-    } catch (e) {
-      console.warn('R2 upload failed, falling back to GitHub:', e.message);
-    }
-  }
-  // GitHub fallback
-  const b64 = buffer.toString('base64');
-  await githubUploadFile(key, b64, commitMessage || ('[storage] add ' + key));
-  return { url: 'https://neuroattention.org/' + key, backend: 'github', key, bucket: 'github' };
+  if (!r2Client || !r2Configured) throw new Error('Public storage unavailable');
+  const url = await uploadToR2(key, buffer, contentType);
+  return {url,backend:'r2',key,bucket:'public'};
 }
 
 // Delete by URL/key — picks the right backend. Medical rows store a bare KEY
@@ -10070,12 +10099,12 @@ app.get('/api/users/search', requireAuth, async (req, res) => {
     const q = String(req.query.q || '').trim().toLowerCase();
     if (q.length < 2) return res.json({ users: [] });
     const rows = await sql`
-      SELECT id, display_name, email, role, profile_public
+      SELECT id, display_name, role, profile_public
       FROM users
       WHERE deleted_at IS NULL
-        AND (LOWER(display_name) LIKE ${'%' + q + '%'} OR LOWER(email) LIKE ${'%' + q + '%'})
+        AND LOWER(display_name) LIKE ${'%' + q + '%'}
         AND id <> ${req.user.sub || req.user.id}
-        AND (profile_public = true OR ${(['superadmin','founder','admin'].includes((req.user.role||'')))})
+        AND profile_public = true
       LIMIT 25
     `;
     res.json({ users: rows });
@@ -10086,7 +10115,7 @@ app.get('/api/users/:id/profile', requireAuth, async (req, res) => {
   try {
     const [u] = await sql`SELECT id, display_name, role, bio, profile_public, created_at FROM users WHERE id = ${req.params.id}`;
     if (!u) return res.status(404).json({ error: 'Not found' });
-    const isAdmin = ['superadmin','founder','admin'].includes(req.user.role || '');
+    const isAdmin = false; // Account management does not grant private profile access.
     const isSelf = (req.user.sub || req.user.id) === req.params.id;
     if (!u.profile_public && !isAdmin && !isSelf) {
       return res.json({ user: { id: u.id, display_name: u.display_name, profile_public: false } });
@@ -10505,7 +10534,7 @@ app.get('/api/chat/rooms/:id/messages', requireAuth, async (req, res) => {
     // Access check
     const [member] = await sql`SELECT 1 FROM chat_room_members WHERE room_id = ${rid} AND user_id = ${me}`;
     const isAdmin = ['superadmin','founder','admin'].includes(req.user.role || '');
-    if (!member && !isAdmin) return res.status(403).json({ error: 'Not a member' });
+    if (!member) return res.status(403).json({ error: 'Not a member' });
     const rows = await sql`SELECT m.id,m.room_id,m.sender_id,m.body,m.attachments,m.is_announcement,m.created_at,m.edited_at,
                            u.display_name AS sender_name FROM chat_room_messages m
                            LEFT JOIN users u ON u.id = m.sender_id
@@ -10532,7 +10561,7 @@ app.post('/api/chat/rooms/:id/messages', requireAuth, async (req, res) => {
     const is_announcement=req.body?.is_announcement;
     const [member] = await sql`SELECT role FROM chat_room_members WHERE room_id = ${rid} AND user_id = ${me}`;
     const isAdmin = ['superadmin','founder','admin'].includes(req.user.role || '');
-    if (!member && !isAdmin) return res.status(403).json({ error: 'Not a member' });
+    if (!member) return res.status(403).json({ error: 'Not a member' });
     // Live-stream gate: while is_live, only admins/room-admins can post full messages.
     // Regular members are limited to short comments (<= 80 chars) — emulates a stream
     // chat where the host broadcasts and audience replies in short bursts.
@@ -10637,7 +10666,7 @@ app.post('/api/joint-practice', requireAuth, async (req, res) => {
     await sql`INSERT INTO joint_practice_participants (session_id, user_id) VALUES (${row.id}, ${me}) ON CONFLICT DO NOTHING`;
     if (Array.isArray(invitee_ids)) {
       for (const uid of invitee_ids) {
-        await sql`INSERT INTO joint_practice_participants (session_id, user_id) VALUES (${row.id}, ${uid}) ON CONFLICT DO NOTHING`;
+        await sql`INSERT INTO joint_practice_participants (session_id, user_id, joined_at) VALUES (${row.id}, ${uid}, NULL) ON CONFLICT DO NOTHING`;
         await notifyUser(uid, 'joint_invite', { session_id: row.id, host: me, block_id: course_block_id });
       }
     }
@@ -10648,6 +10677,10 @@ app.post('/api/joint-practice', requireAuth, async (req, res) => {
 app.get('/api/joint-practice/:id/messages', requireAuth, async (req, res) => {
   try {
     const sid = parseInt(req.params.id, 10);
+    const admitted=await sql`SELECT 1 FROM joint_practice_participants
+      WHERE session_id=${sid} AND user_id=${req.user.id} AND left_at IS NULL AND joined_at IS NOT NULL`;
+    if(!admitted.length)return res.status(403).json({error:'Practice access denied'});
+
     const rows = await sql`SELECT m.*, u.display_name FROM joint_practice_messages m
                            LEFT JOIN users u ON u.id = m.user_id
                            WHERE m.session_id = ${sid} ORDER BY m.created_at ASC LIMIT 200`;
@@ -10678,7 +10711,7 @@ app.post('/api/chat/rooms/:id/recordings', requireAuth, uploadRecording.single('
     const mime = req.file.mimetype || (hasVideo ? 'video/webm' : 'audio/webm');
     const safeName = (req.body.filename || ('room-' + rid + '-' + Date.now() + '.' + ext)).toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
     const objectKey = 'assets/recordings/rooms/' + rid + '/' + Date.now() + '-' + safeName;
-    const stored = await storeMediaAsset(objectKey, req.file.buffer, mime, '[room ' + rid + '] add recording: ' + safeName);
+    const stored = await privateFiles.save({owner:me,kind:'room',context:rid,name:safeName,mime,buffer:req.file.buffer});
     const url = stored.url;
     const [row] = await sql`INSERT INTO room_recordings
       (room_id, recorder_user_id, url, filename, mime_type, size_bytes, duration_seconds, has_overlay, has_video, started_at, ended_at)
@@ -10700,7 +10733,7 @@ app.get('/api/chat/rooms/:id/recordings', requireAuth, async (req, res) => {
     const [member] = await sql`SELECT 1 FROM chat_room_members WHERE room_id = ${rid} AND user_id = ${me}`;
     const [caller] = await sql`SELECT role FROM users WHERE id = ${me}`;
     const isAdmin = caller && ['superadmin','founder','admin'].includes(caller.role);
-    if (!member && !isAdmin) return res.status(403).json({ error: 'Not a member' });
+    if (!member) return res.status(403).json({ error: 'Not a member' });
     const rows = await sql`SELECT * FROM room_recordings WHERE room_id = ${rid} ORDER BY created_at DESC LIMIT 50`;
     res.json({ recordings: rows });
   } catch (err) { console.error('GET recordings:', err); res.status(500).json({ error: err.message }); }
@@ -10741,9 +10774,13 @@ app.post('/api/joint-practice/:id/join', requireAuth, async (req, res) => {
   try {
     const me = req.user.sub || req.user.id;
     const sid = parseInt(req.params.id, 10);
+    const admitted=await sql`SELECT 1 FROM joint_practice_participants
+      WHERE session_id=${sid} AND user_id=${req.user.id}`;
+    if(!admitted.length)return res.status(403).json({error:'Practice access denied'});
+
     await sql`INSERT INTO joint_practice_participants (session_id, user_id, last_seen_at)
               VALUES (${sid}, ${me}, now())
-              ON CONFLICT (session_id, user_id) DO UPDATE SET left_at = NULL, last_seen_at = now()`;
+              ON CONFLICT (session_id, user_id) DO UPDATE SET left_at = NULL, joined_at = now(), last_seen_at = now()`;
     const [u] = await sql`SELECT display_name FROM users WHERE id = ${me}`;
     await sql`INSERT INTO joint_practice_messages (session_id, user_id, kind, body)
               VALUES (${sid}, ${me}, 'system', ${(u?.display_name || 'Кто-то') + ' присоединился к практике'})`;
@@ -10755,6 +10792,10 @@ app.post('/api/joint-practice/:id/leave', requireAuth, async (req, res) => {
   try {
     const me = req.user.sub || req.user.id;
     const sid = parseInt(req.params.id, 10);
+    const admitted=await sql`SELECT 1 FROM joint_practice_participants
+      WHERE session_id=${sid} AND user_id=${req.user.id} AND left_at IS NULL AND joined_at IS NOT NULL`;
+    if(!admitted.length)return res.status(403).json({error:'Practice access denied'});
+
     await sql`UPDATE joint_practice_participants SET left_at = now() WHERE session_id = ${sid} AND user_id = ${me}`;
     const [u] = await sql`SELECT display_name FROM users WHERE id = ${me}`;
     await sql`INSERT INTO joint_practice_messages (session_id, user_id, kind, body)
@@ -10767,6 +10808,10 @@ app.post('/api/joint-practice/:id/messages', requireAuth, async (req, res) => {
   try {
     const me = req.user.sub || req.user.id;
     const sid = parseInt(req.params.id, 10);
+    const admitted=await sql`SELECT 1 FROM joint_practice_participants
+      WHERE session_id=${sid} AND user_id=${req.user.id} AND left_at IS NULL AND joined_at IS NOT NULL`;
+    if(!admitted.length)return res.status(403).json({error:'Practice access denied'});
+
     const { body, emoji, kind } = req.body || {};
     const [row] = await sql`INSERT INTO joint_practice_messages (session_id, user_id, kind, body, emoji)
                             VALUES (${sid}, ${me}, ${kind||'text'}, ${body||''}, ${emoji||''}) RETURNING *`;
@@ -11130,7 +11175,7 @@ app.get('/api/admin/purchases', requireAuth, async (req, res) => {
 app.get('/api/admin/stats', requireAuth, async (req, res) => {
   try {
     const caller = await sql`SELECT role FROM users WHERE id = ${req.user.id}`;
-    if (!caller.length || !['superadmin', 'founder', 'specialist'].includes(caller[0].role)) {
+    if (!caller.length || !['superadmin', 'founder'].includes(caller[0].role)) {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
@@ -11181,7 +11226,7 @@ app.get('/api/admin/stats', requireAuth, async (req, res) => {
 app.get('/api/admin/users', requireAuth, async (req, res) => {
   try {
     const caller = await sql`SELECT role FROM users WHERE id = ${req.user.id}`;
-    if (!caller.length || !['superadmin', 'founder', 'specialist'].includes(caller[0].role)) {
+    if (!caller.length || !['superadmin', 'founder'].includes(caller[0].role)) {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
@@ -11288,6 +11333,7 @@ app.get('/api/admin/users', requireAuth, async (req, res) => {
 // ── ADMIN: User detail ──
 app.get('/api/admin/users/:id', requireAuth, async (req, res) => {
   try {
+    if(req.user.id!==req.params.id)return res.status(403).json({error:'Scoped access required'});
     const caller = await sql`SELECT role FROM users WHERE id = ${req.user.id}`;
     if (!caller.length || !['superadmin', 'founder', 'specialist'].includes(caller[0].role)) {
       return res.status(403).json({ error: 'Forbidden' });
@@ -11373,6 +11419,7 @@ app.get('/api/admin/users/:id', requireAuth, async (req, res) => {
 // ── ADMIN: User NeuroMap graph (read-only) ──
 app.get('/api/admin/users/:id/neuromap', requireAuth, async (req, res) => {
   try {
+    if(req.user.id!==req.params.id)return res.status(403).json({error:'Scoped access required'});
     const caller = await sql`SELECT role FROM users WHERE id = ${req.user.id}`;
     if (!caller.length || !['superadmin', 'founder', 'specialist'].includes(caller[0].role)) {
       return res.status(403).json({ error: 'Forbidden' });
@@ -11390,6 +11437,7 @@ app.get('/api/admin/users/:id/neuromap', requireAuth, async (req, res) => {
 // ── ADMIN: User diary (read-only) ──
 app.get('/api/admin/users/:id/diary', requireAuth, async (req, res) => {
   try {
+    if(req.user.id!==req.params.id)return res.status(403).json({error:'Scoped access required'});
     const caller = await sql`SELECT role FROM users WHERE id = ${req.user.id}`;
     if (!caller.length || !['superadmin', 'founder', 'specialist'].includes(caller[0].role)) {
       return res.status(403).json({ error: 'Forbidden' });
@@ -11408,6 +11456,7 @@ app.get('/api/admin/users/:id/diary', requireAuth, async (req, res) => {
 // ── ADMIN: User progress (read-only) ──
 app.get('/api/admin/users/:id/progress', requireAuth, async (req, res) => {
   try {
+    if(req.user.id!==req.params.id)return res.status(403).json({error:'Scoped access required'});
     const caller = await sql`SELECT role FROM users WHERE id = ${req.user.id}`;
     if (!caller.length || !['superadmin', 'founder', 'specialist'].includes(caller[0].role)) {
       return res.status(403).json({ error: 'Forbidden' });
@@ -14407,10 +14456,10 @@ app.post('/api/monad/chats/:id/upload', requireAuth, uploadMonadChat.single('fil
     const [chat] = await sql`SELECT id FROM monad_chats WHERE id = ${req.params.id} AND user_id = ${caller.id}`;
     if (!chat) return res.status(404).json({ error: 'chat not found' });
     if (!req.file) return res.status(400).json({ error: 'file required' });
-    if (!r2Configured) return res.status(503).json({ error: 'R2 not configured' });
+    if (!r2MedicalConfigured) return res.status(503).json({ error: 'Private storage not configured' });
     const orig = String(req.file.originalname || 'file').replace(/[^\w.\-]+/g, '_').slice(0, 80);
     const key = `monad-chat/${caller.id}/${chat.id}/${Date.now()}-${orig}`;
-    const url = await uploadToR2(key, req.file.buffer, req.file.mimetype || 'application/octet-stream');
+    const {url} = await privateFiles.save({owner:caller.id,kind:'monad-chat',context:chat.id,name:orig,mime:req.file.mimetype||'application/octet-stream',buffer:req.file.buffer});
     res.json({
       ok: true,
       attachment: {
@@ -14724,6 +14773,28 @@ domChatControls.install(app,{requireAuth,sql});
 const domSocial=require('./services/dom-social');
 domSocial.install(app,{requireAuth,sql,callerIsAdmin});
 async function applyDomReviewSchema() {
+  await sql`CREATE TABLE IF NOT EXISTS dom_auth_sessions (
+    id UUID PRIMARY KEY, user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL, revoked_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`;
+  await sql`ALTER TABLE dom_auth_sessions ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT 'access', ADD COLUMN IF NOT EXISTS credential_hash TEXT`;
+  await sql`CREATE UNIQUE INDEX IF NOT EXISTS dom_auth_credential ON dom_auth_sessions(credential_hash) WHERE credential_hash IS NOT NULL`;
+  await sql`CREATE INDEX IF NOT EXISTS dom_auth_sessions_user ON dom_auth_sessions(user_id)`;
+  await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ`;
+  await sql`CREATE OR REPLACE FUNCTION dom_revoke_user_sessions() RETURNS trigger AS $$
+    BEGIN
+      IF NEW.deleted_at IS NOT NULL OR NEW.password_hash IS DISTINCT FROM OLD.password_hash THEN
+        UPDATE dom_auth_sessions SET revoked_at=now() WHERE user_id=NEW.id AND revoked_at IS NULL;
+      END IF;
+      RETURN NEW;
+    END; $$ LANGUAGE plpgsql`;
+  await sql`CREATE OR REPLACE TRIGGER dom_user_session_revocation AFTER UPDATE OF password_hash,deleted_at ON users
+    FOR EACH ROW EXECUTE FUNCTION dom_revoke_user_sessions()`;
+
+  await sql`CREATE TABLE IF NOT EXISTS dom_auth_limits(key TEXT PRIMARY KEY,attempts INTEGER NOT NULL,expires_at TIMESTAMPTZ NOT NULL)`;
+  await sql`DELETE FROM dom_auth_limits WHERE expires_at<now()`;
+  await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_public BOOLEAN DEFAULT false`;
+  await sql`ALTER TABLE users ALTER COLUMN profile_public SET DEFAULT false`;
+  await privateFiles.ensureSchema();
   await domSocial.ensureSchema(sql);
   await domChatControls.ensureSchema(sql);
   await sql`ALTER TABLE IF EXISTS rehab_applications ADD COLUMN IF NOT EXISTS contact_name TEXT, ADD COLUMN IF NOT EXISTS contact_email TEXT`;
