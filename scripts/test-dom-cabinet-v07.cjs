@@ -500,6 +500,15 @@ async function request(route,token,body){
      await page.keyboard.press('Escape');
      console.log('DOMUNITY_BROWSER_PASS: three message colors and contextual actions');
    }
+   await Promise.all([
+     page.waitForNavigation({waitUntil:'domcontentloaded'}),
+     page.evaluate(()=>document.querySelector('[data-logout]').click())
+   ]);
+   assert.equal(await page.evaluate(()=>localStorage.getItem('na_token')),null);
+   assert.equal((await request('/api/auth/me',token)).status,401);
+   assert.equal(await page.locator('#client-dashboard').isVisible(),false);
+   assert.equal(await page.evaluate(()=>document.body.textContent.includes('Browser permission synthetic diary')),false);
+   console.log('LOGOUT_BROWSER_PASS server revocation and fresh account DOM',lang);
    console.log('ACCOUNT_BROWSER_PASS',lang,width,role);
    } finally {await browser.close();}
   }
