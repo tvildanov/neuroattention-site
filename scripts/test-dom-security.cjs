@@ -14,6 +14,10 @@ server.stdout.on('data',async chunk=>{
   const call=async(method,url,token,body,extra={})=>fetch(base+url,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),'Content-Type':'application/json',...extra},body:body===undefined?undefined:JSON.stringify(body)});
   const login=async email=>{const r=await call('POST','/api/auth/login',null,{email,password:'local-scenario-password'});assert.equal(r.status,200);return r.json()};
   const owner=await login('qa-owner-a@example.invalid'),other=await login('qa-user@example.invalid');
+  const magic=await call('POST','/api/auth/magic',null,{token:'fixture-magic-only'});assert.equal(magic.status,200);
+  const magicSession=await magic.json();assert.equal((await call('GET','/api/auth/me',magicSession.token)).status,200);
+  assert.equal((await call('POST','/api/auth/magic',null,{token:'fixture-magic-only'})).status,401);
+  assert.equal((await call('GET','/api/auth/me','fixture-magic-only')).status,401);
   const jwt=require('../api/node_modules/jsonwebtoken');
   for(const token of [jwt.sign({sub:owner.user.id},'fixture-only'),jwt.sign({sub:owner.user.id,purpose:'wear_oauth_state'},'fixture-only'),jwt.sign({sub:owner.user.id,purpose:'access'},'fixture-only',{algorithm:'HS384',issuer:'dom-api',audience:'dom-account',jwtid:crypto.randomUUID()})]){
    assert.equal((await call('GET','/api/auth/me',token)).status,401);
@@ -61,6 +65,13 @@ server.stdout.on('data',async chunk=>{
   const historical=await call('GET',diaryPath,specialist.token).then(r=>r.json());assert.equal(historical.entries.length,0);
   assert.equal((await call('DELETE','/api/privacy/assignments/'+assignment.id,owner.token)).status,200);
   assert.equal((await call('GET',diaryPath,specialist.token)).status,403);
+  const failingAssignment=await call('POST','/api/privacy/assignments',owner.token,{owner_id:stranger.user.id,specialist_id:specialist.user.id,context:'synthetic-atomic-grant',purpose:'Synthetic failure isolation',valid_until:new Date(Date.now()+86400000).toISOString()}).then(r=>r.json());
+  assert.equal((await call('POST','/api/privacy/grants',stranger.token,{...grantBody,assignment_id:failingAssignment.id,scopes:['diary']})).status,503);
+  assert.equal((await call('GET','/api/privacy/access',stranger.token).then(r=>r.json())).grants.length,0,'audit failure must roll back the authorization change');
+  let limited;
+  for(let i=0;i<21;i++)limited=await call('POST','/api/auth/login',null,{email:'qa-specialist@example.invalid',password:'wrong-fixture-password'});
+  assert.equal(limited.status,429);
+  assert.equal((await call('POST','/api/auth/forgot',null,{email:'qa-specialist@example.invalid'})).status,200,'login limits must not share the mounted route key with recovery');
   const old=owner.token;
   assert.equal((await call('POST','/api/auth/logout',old,{})).status,200);
   assert.equal((await call('GET','/api/auth/me',old)).status,401);
