@@ -10386,8 +10386,7 @@ app.post('/api/admin/achievements/:id/award', requireAuth, async (req, res) => {
 // the media stream directly between admin and viewers. No TURN — works on
 // most networks; strict NATs will silently fail.
 async function canUseRtcRoom(roomId,userId){
- const [member]=await sql`SELECT 1 FROM chat_room_members WHERE room_id=${roomId} AND user_id=${userId}
-  UNION SELECT 1 FROM chat_rooms WHERE id=${roomId} AND created_by=${userId} LIMIT 1`;
+ const [member]=await sql`SELECT 1 FROM chat_room_members WHERE room_id=${roomId} AND user_id=${userId} LIMIT 1`;
  return !!member;
 }
 app.post('/api/rtc/:roomId/signal', requireAuth, async (req, res) => {
@@ -10413,6 +10412,7 @@ app.get('/api/rtc/:roomId/signals', requireAuth, async (req, res) => {
     if(!Number.isFinite(+since))return res.status(400).json({error:'Invalid time'});
     const rows = await sql`SELECT * FROM rtc_signals
       WHERE room_id = ${rid} AND (to_id = ${me} OR to_id IS NULL) AND from_id <> ${me} AND created_at > ${since}
+      AND created_at >= (SELECT joined_at FROM chat_room_members WHERE room_id=${rid} AND user_id=${me} LIMIT 1)
       ORDER BY created_at ASC LIMIT 100`;
     res.json({ signals: rows });
   } catch (err) { console.error('rtc fetch:', err); res.status(500).json({ error: err.message }); }
@@ -10487,8 +10487,7 @@ app.get('/api/chat/rooms', requireAuth, async (req, res) => {
       FROM chat_rooms r
       LEFT JOIN dom_conversation_settings settings ON settings.kind='group' AND settings.conversation_id=r.id AND settings.user_id=${me}
       WHERE r.dm_thread_id IS NULL AND
-        (EXISTS (SELECT 1 FROM chat_room_members m WHERE m.room_id = r.id AND m.user_id = ${me})
-         OR ${(['superadmin','founder','admin'].includes(req.user.role||''))})
+        EXISTS (SELECT 1 FROM chat_room_members m WHERE m.room_id = r.id AND m.user_id = ${me})
       ORDER BY r.created_at DESC
     `;
     res.json({ rooms: rows });
@@ -10721,8 +10720,6 @@ app.get('/api/chat/rooms/:id/recordings', requireAuth, async (req, res) => {
     const [directRoom]=await sql`SELECT dm_thread_id FROM chat_rooms WHERE id=${rid}`;
     if(directRoom?.dm_thread_id)return res.status(404).json({error:'Room not found'});
     const [member] = await sql`SELECT 1 FROM chat_room_members WHERE room_id = ${rid} AND user_id = ${me}`;
-    const [caller] = await sql`SELECT role FROM users WHERE id = ${me}`;
-    const isAdmin = caller && ['superadmin','founder','admin'].includes(caller.role);
     if (!member) return res.status(403).json({ error: 'Not a member' });
     const rows = await sql`SELECT * FROM room_recordings WHERE room_id = ${rid} ORDER BY created_at DESC LIMIT 50`;
     res.json({ recordings: rows });
