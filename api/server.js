@@ -10689,9 +10689,8 @@ app.post('/api/chat/rooms/:id/recordings', requireAuth, uploadRecording.single('
     if (!req.file || !req.file.buffer) return res.status(400).json({ error: 'file part required' });
     const [room] = await sql`SELECT created_by FROM chat_rooms WHERE id = ${rid}`;
     if (!room) return res.status(404).json({ error: 'Room not found' });
-    const [caller] = await sql`SELECT role FROM users WHERE id = ${me}`;
-    const isAdmin = caller && ['superadmin','founder','admin'].includes(caller.role);
-    if (room.created_by !== me && !isAdmin) return res.status(403).json({ error: 'Only host can upload' });
+    const [member] = await sql`SELECT 1 FROM chat_room_members WHERE room_id=${rid} AND user_id=${me}`;
+    if (!member || room.created_by !== me) return res.status(403).json({ error: 'Only the active room host can upload' });
 
     const hasOverlay = String(req.body.has_overlay) === 'true' || req.body.has_overlay === '1';
     const hasVideo = String(req.body.has_video) !== 'false';
@@ -10706,7 +10705,7 @@ app.post('/api/chat/rooms/:id/recordings', requireAuth, uploadRecording.single('
     const url = stored.url;
     const [row] = await sql`INSERT INTO room_recordings
       (room_id, recorder_user_id, url, filename, mime_type, size_bytes, duration_seconds, has_overlay, has_video, started_at, ended_at)
-      VALUES (${rid}, ${me}, ${url}, ${safeName}, ${mime}, ${req.file.size || 0}, ${duration}, ${hasOverlay}, ${hasVideo}, ${startedAt}, ${endedAt})
+      VALUES (${rid}, ${me}, ${url}, ${stored.filename||safeName}, ${mime}, ${req.file.size || 0}, ${duration}, ${hasOverlay}, ${hasVideo}, ${startedAt}, ${endedAt})
       RETURNING *`;
     // Post a system message in the room linking to the recording
     await sql`INSERT INTO chat_room_messages (room_id, sender_id, body, is_announcement)
@@ -14441,11 +14440,11 @@ app.post('/api/monad/chats/:id/upload', requireAuth, uploadMonadChat.single('fil
     if (!r2MedicalConfigured) return res.status(503).json({ error: 'Private storage not configured' });
     const orig = String(req.file.originalname || 'file').replace(/[^\w.\-]+/g, '_').slice(0, 80);
     const key = `monad-chat/${caller.id}/${chat.id}/${Date.now()}-${orig}`;
-    const {url} = await privateFiles.save({owner:caller.id,kind:'monad-chat',context:chat.id,name:orig,mime:req.file.mimetype||'application/octet-stream',buffer:req.file.buffer});
+    const {url,filename} = await privateFiles.save({owner:caller.id,kind:'monad-chat',context:chat.id,name:req.file.originalname||orig,mime:req.file.mimetype||'application/octet-stream',buffer:req.file.buffer});
     res.json({
       ok: true,
       attachment: {
-        name: req.file.originalname || orig,
+        name: filename,
         url,
         mime: req.file.mimetype || 'application/octet-stream',
         size: req.file.size,
