@@ -7,7 +7,13 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
  const signups=html.slice(html.indexOf('      signups.forEach(function(u){'),html.indexOf('\n      // Sales by program',html.indexOf('      signups.forEach(function(u){')));
  const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
  try{
-  const page=await browser.newPage();await page.setContent('<div id="events"></div><table><tbody id="signups"></tbody></table>');
+  const page=await browser.newPage();
+  const bootstrap=html.match(/<script data-dom-auth-bootstrap>([\s\S]*?)<\/script>/)[1];
+  await page.route('https://fixture.invalid/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><script>'+bootstrap+'</script></head><body></body></html>'}));
+  await page.goto('https://fixture.invalid/account.html?magic=fixture-magic&reset=fixture-reset&keep=1');
+  const codes=await page.evaluate(()=>({href:location.href,codes:window.__domAuthCodes}));
+  assert.equal(codes.href,'https://fixture.invalid/account.html?keep=1');assert.equal(codes.codes.magic,'fixture-magic');assert.equal(codes.codes.reset,'fixture-reset');
+  await page.setContent('<div id="events"></div><table><tbody id="signups"></tbody></table>');
   const result=await page.evaluate(({calendar,signups})=>{
    window.marker=0;
    const evil='<img src=x onerror="window.marker++">';
