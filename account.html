@@ -5,6 +5,7 @@
 <meta name="referrer" content="no-referrer" />
 <script data-dom-auth-bootstrap>
 (function(){
+  ['na_neuromap_data','na_diary_data','na_calendar_events','na_course_progress'].forEach(function(key){try{localStorage.removeItem(key);}catch(e){}});
   var url=new URL(window.location.href);
   window.__domAuthCodes={magic:url.searchParams.get('magic'),reset:url.searchParams.get('reset')};
   if(window.__domAuthCodes.magic||window.__domAuthCodes.reset){
@@ -3525,8 +3526,12 @@ function naGetToken(){
   try { return localStorage.getItem('na_token'); } catch (e) { return null; }
 }
 function naSetAuth(token, user){
+  var prior=naGetToken(),switching=!!prior&&prior!==token;
+  if(switching){document.documentElement.style.visibility='hidden';naClearAuth();}
   localStorage.setItem('na_token', token);
   localStorage.setItem('na_user', JSON.stringify(user));
+  if(switching){window.location.reload();return false;}
+  return true;
 }
 function naClearAuth(){
   ['na_token','na_user','na_neuromap_data','na_diary_data','na_calendar_events','na_course_progress','na_test_result','na_evo_backfilled'].forEach(function(key){localStorage.removeItem(key);});
@@ -5572,7 +5577,7 @@ document.getElementById('auth-form').addEventListener('submit',async function(e)
       return;
     }
     if(seq!==authLoginSeq) return;
-    naSetAuth(data.token,data.user);
+    if(naSetAuth(data.token,data.user)===false)return;
     onLogin(naAdaptUser(data.user));
   } catch(err){
     if(!take()) return;
@@ -5650,7 +5655,7 @@ document.getElementById('register-form').addEventListener('submit',async functio
       }else errEl.textContent=data.error||'Ошибка регистрации';
       return;
     }
-    naSetAuth(data.token,data.user);
+    if(naSetAuth(data.token,data.user)===false)return;
     // After registration, send pending test result if exists
     var pendingTest = localStorage.getItem('na_test_result');
     if(pendingTest){
@@ -5766,7 +5771,7 @@ document.getElementById('reset-form').addEventListener('submit',async function(e
     }
     var data=await resp.json();
     if(token!==naGetToken())return;
-    naSetAuth(token, data.user); // refresh cached user
+    if(naSetAuth(token, data.user)===false)return; // refresh cached user
     // Always re-apply authoritative profile (role/monad may have changed in admin)
     onLogin(naAdaptUser(data.user));
   } catch(err){
@@ -9617,12 +9622,12 @@ function progSaveToAPI(itemType, itemId, status, progressPct){
 }
 
 function progCacheToLocal(){
-  try { localStorage.setItem(PROG_LOCAL_KEY, JSON.stringify(courseProgressData)); } catch(e){}
+  try { localStorage.removeItem(PROG_LOCAL_KEY); } catch(e){}
 }
 
 function progLoadFromLocal(){
   try {
-    var raw=localStorage.getItem(PROG_LOCAL_KEY);
+    var raw=null; localStorage.removeItem(PROG_LOCAL_KEY);
     if(raw){ courseProgressData=JSON.parse(raw); return true; }
   } catch(e){}
   return false;
