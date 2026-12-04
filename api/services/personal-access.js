@@ -102,16 +102,19 @@ function install(app,{sql,requireAuth}){
   const until=new Date(b.expires_at),from=b.data_from?new Date(b.data_from):null,to=b.data_until?new Date(b.data_until):null;
   if(b.notice_version!=='dom-personal-access-v1'||!scopes.length||scopes.some(s=>!SCOPES.includes(s))||!Number.isFinite(+until)||+until<=Date.now()||(from&&!Number.isFinite(+from))||(to&&!Number.isFinite(+to))||(from&&to&&+from>+to)||typeof b.future_data!=='boolean')return res.sendStatus(400);
   const id=crypto.randomUUID();
-  const inserted=await sql`INSERT INTO dom_personal_grants(id,assignment_id,owner_id,recipient_id,scopes,data_from,data_until,future_data,expires_at,notice_version,purpose)
+  const inserted=await sql`WITH issued AS (INSERT INTO dom_personal_grants(id,assignment_id,owner_id,recipient_id,scopes,data_from,data_until,future_data,expires_at,notice_version,purpose)
    SELECT ${id},a.id,a.owner_id,a.specialist_id,${scopes}::text[],${from?.toISOString()||null},${to?.toISOString()||null},${b.future_data},${until.toISOString()},'dom-personal-access-v1',a.purpose
    FROM dom_specialist_assignments a JOIN users u ON u.id=a.specialist_id WHERE a.id=${b.assignment_id} AND a.owner_id=${req.user.id}
-    AND a.revoked_at IS NULL AND a.valid_from<=now() AND a.valid_until>=${until.toISOString()} AND u.deleted_at IS NULL AND u.role='specialist' RETURNING id`;
+    AND a.revoked_at IS NULL AND a.valid_from<=now() AND a.valid_until>=${until.toISOString()} AND u.deleted_at IS NULL AND u.role='specialist' RETURNING id),
+   logged AS (INSERT INTO dom_privacy_events(actor_id,subject_id,action,reference_id)
+    SELECT ${req.user.id},${req.user.id},'grant_issued',id FROM issued) SELECT id FROM issued`;
   if(!inserted.length)return res.sendStatus(403);
-  await event(req.user.id,req.user.id,'grant_issued',id);res.status(201).json({id});
+  res.status(201).json({id});
  });
  route('delete','/api/privacy/grants/:id',async(req,res)=>{
-  const changed=await sql`UPDATE dom_personal_grants SET revoked_at=now() WHERE id=${req.params.id} AND owner_id=${req.user.id} RETURNING id`;
-  if(!changed.length)return res.sendStatus(404);await event(req.user.id,req.user.id,'grant_revoked',req.params.id);res.json({ok:true});
+  const changed=await sql`WITH revoked AS (UPDATE dom_personal_grants SET revoked_at=COALESCE(revoked_at,now()) WHERE id=${req.params.id} AND owner_id=${req.user.id} RETURNING id),
+   logged AS (INSERT INTO dom_privacy_events(actor_id,subject_id,action,reference_id) SELECT ${req.user.id},${req.user.id},'grant_revoked',id FROM revoked) SELECT id FROM revoked`;
+  if(!changed.length)return res.sendStatus(404);res.json({ok:true});
  });
  return {ensureSchema,grants,rows,covers};
 }
