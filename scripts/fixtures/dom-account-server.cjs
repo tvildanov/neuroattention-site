@@ -62,6 +62,7 @@ async function ddl(name) {
  await db.exec('ALTER TABLE rehab_applications ADD COLUMN contact_name TEXT, ADD COLUMN contact_email TEXT');
  await db.exec('ALTER TABLE chat_rooms ADD COLUMN dm_thread_id INTEGER UNIQUE REFERENCES dm_threads(id) ON DELETE CASCADE');
  await db.exec(fs.readFileSync(path.join(migrations,'022_family_dependents.sql'),'utf8'));
+ await db.exec('ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ');
  require(path.join(root,'api/server.js'));
  const base='http://127.0.0.1:'+config.PORT;
  for(let attempt=0;attempt<50;attempt++){
@@ -70,7 +71,9 @@ async function ddl(name) {
  }
  const bootstrap='00000000-0000-4000-8000-000000000001';
  await db.query("INSERT INTO users(id,email,password_hash,role) VALUES($1,'fixture-bootstrap@example.invalid','unused','superadmin')",[bootstrap]);
- const migrationToken=require(path.join(root,'api/node_modules/jsonwebtoken')).sign({sub:bootstrap},config.JWT_SECRET);
+ const sid=require('crypto').randomUUID();
+ await db.query("INSERT INTO dom_auth_sessions(id,user_id,expires_at) VALUES($1,$2,now()+interval '1 hour')",[sid,bootstrap]);
+ const migrationToken=require(path.join(root,'api/node_modules/jsonwebtoken')).sign({sub:bootstrap,purpose:'access'},config.JWT_SECRET,{algorithm:'HS256',issuer:'dom-api',audience:'dom-account',jwtid:sid});
  const response=await fetch(base+'/api/run-migrations',{method:'POST',headers:{Authorization:'Bearer '+migrationToken}});
  console.log('FIXTURE_SCHEMA',response.status, (await response.text()).slice(0,250));
  await db.query('DELETE FROM users WHERE id=$1',[bootstrap]);
