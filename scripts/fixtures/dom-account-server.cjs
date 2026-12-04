@@ -62,6 +62,8 @@ async function ddl(name) {
  await db.exec('ALTER TABLE rehab_applications ADD COLUMN contact_name TEXT, ADD COLUMN contact_email TEXT');
  await db.exec('ALTER TABLE chat_rooms ADD COLUMN dm_thread_id INTEGER UNIQUE REFERENCES dm_threads(id) ON DELETE CASCADE');
  await db.exec(fs.readFileSync(path.join(migrations,'022_family_dependents.sql'),'utf8'));
+ await db.exec('ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ');
+ await db.exec(fs.readFileSync(path.join(migrations,'079_privacy_sessions_access.sql'),'utf8'));
  require(path.join(root,'api/server.js'));
  const base='http://127.0.0.1:'+config.PORT;
  for(let attempt=0;attempt<50;attempt++){
@@ -70,15 +72,20 @@ async function ddl(name) {
  }
  const bootstrap='00000000-0000-4000-8000-000000000001';
  await db.query("INSERT INTO users(id,email,password_hash,role) VALUES($1,'fixture-bootstrap@example.invalid','unused','superadmin')",[bootstrap]);
- const migrationToken=require(path.join(root,'api/node_modules/jsonwebtoken')).sign({sub:bootstrap},config.JWT_SECRET);
+ const sid=require('crypto').randomUUID();
+ await db.query("INSERT INTO dom_auth_sessions(id,user_id,expires_at) VALUES($1,$2,now()+interval '1 hour')",[sid,bootstrap]);
+ const migrationToken=require(path.join(root,'api/node_modules/jsonwebtoken')).sign({sub:bootstrap,purpose:'access'},config.JWT_SECRET,{algorithm:'HS256',issuer:'dom-api',audience:'dom-account',jwtid:sid});
  const response=await fetch(base+'/api/run-migrations',{method:'POST',headers:{Authorization:'Bearer '+migrationToken}});
  console.log('FIXTURE_SCHEMA',response.status, (await response.text()).slice(0,250));
  await db.query('DELETE FROM users WHERE id=$1',[bootstrap]);
  const bcrypt=require(path.join(root,'api/node_modules/bcryptjs'));
  const password=await bcrypt.hash('local-scenario-password',10);
- for(const [email,role,human] of [['qa-owner-a@example.invalid','superadmin','nikita'],['qa-owner-b@example.invalid','superadmin','takhir'],['qa-user@example.invalid','user',null],['qa-admin@example.invalid','admin',null]]){
+ for(const [email,role,human] of [['qa-owner-a@example.invalid','superadmin','nikita'],['qa-owner-b@example.invalid','superadmin','takhir'],['qa-user@example.invalid','user',null],['qa-admin@example.invalid','admin',null],['qa-specialist@example.invalid','specialist',null]]){
    await db.query('INSERT INTO users(email,password_hash,display_name,role,monad_human_id,monad_access) VALUES ($1,$2,$3,$4,$5,$6)',[email,password,email.split('@')[0],role,human,!!human]);
  }
+ const {rows:[magicUser]}=await db.query("SELECT id FROM users WHERE email='qa-user@example.invalid'");
+ await db.query("INSERT INTO dom_auth_sessions(id,user_id,expires_at,purpose,credential_hash) VALUES($1,$2,now()+interval '15 minutes','magic',$3)",[require('crypto').randomUUID(),magicUser.id,require('crypto').createHash('sha256').update('fixture-magic-only').digest('hex')]);
+ await db.query("INSERT INTO chat_rooms(id,slug,name,created_by) SELECT 999,'fixture-former-membership','Former membership fixture',id FROM users WHERE email='qa-owner-a@example.invalid'");
  // Exercise all diagnostic slots without assigning them names from the introductory test.
  const diagnostic=require(path.join(root,'api/services/dom-social')).recordCompletedDiagnostic;
  const {rows:[subject]}=await db.query("SELECT id FROM users WHERE email='qa-owner-b@example.invalid'");
@@ -99,5 +106,8 @@ async function ddl(name) {
  await db.exec(`CREATE FUNCTION fixture_observation_failure() RETURNS trigger AS $$
  BEGIN IF NEW.payload->>'label' = 'Fixture force rollback' THEN RAISE EXCEPTION 'fixture-only write failure'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql;
  CREATE TRIGGER fixture_observation_failure BEFORE INSERT ON journey_events FOR EACH ROW EXECUTE FUNCTION fixture_observation_failure();`);
+ await db.exec(`CREATE FUNCTION fixture_privacy_event_failure() RETURNS trigger AS $$
+ BEGIN IF NEW.action='grant_issued' AND NEW.subject_id=(SELECT id FROM users WHERE email='qa-admin@example.invalid') THEN RAISE EXCEPTION 'fixture privacy event failure'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql;
+ CREATE TRIGGER fixture_privacy_event_failure BEFORE INSERT ON dom_privacy_events FOR EACH ROW EXECUTE FUNCTION fixture_privacy_event_failure();`);
  console.log('ACCOUNT_FIXTURE_READY');
 })().catch(err=>{console.error(err);process.exit(1)});

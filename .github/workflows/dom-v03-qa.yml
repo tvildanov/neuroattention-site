@@ -5,6 +5,10 @@ on:
   pull_request:
     branches: [main]
     paths: ['assets/js/dom-v03*', 'assets/js/dom-v04*', 'assets/js/dom-home-redesign.js', 'assets/redesign.js', 'downloads/**', 'assets/dom-v04.css', 'assets/js/dom-journey*', 'assets/dom-v03.css', 'index.html', 'partner.html', 'api/partner*', 'scripts/test-dom-v03*', 'scripts/test-dom-v04*', '.github/workflows/dom-v03-qa.yml']
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:

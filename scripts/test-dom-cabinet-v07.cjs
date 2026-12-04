@@ -84,6 +84,33 @@ async function request(route,token,body){
    assert.equal(await social.locator('.dom-guide').count(),role==='user'?0:1);
    const sidebar=page.locator('.dom-cabinet-toggle');
    const nav=page.locator('.dom-cabinet-sidebar');
+   if(await sidebar.getAttribute('aria-expanded')==='false')await sidebar.click();
+   await page.locator('#dom-privacy-open').click();
+   const privacy=page.locator('#dom-privacy-access[open]');await privacy.waitFor();
+   assert.ok((await privacy.boundingBox()).width<=width,'privacy dialog fits viewport');
+   await privacy.getByRole('button',{name:lang==='ru'?'Закрыть':lang==='en'?'Close':'Cerrar',exact:true}).click();
+   if(role==='user'){
+     const manager=(await request('/api/auth/login',null,{email:'qa-owner-a@example.invalid',password:'local-scenario-password'})).body;
+     const specialist=(await request('/api/auth/login',null,{email:'qa-specialist@example.invalid',password:'local-scenario-password'})).body;
+     const assignment=await request('/api/privacy/assignments',manager.token,{owner_id:profile.body.user.id,specialist_id:specialist.user.id,context:'Browser permission fixture',purpose:'Synthetic diary review',valid_until:new Date(Date.now()+86400000).toISOString()});
+     assert.equal(assignment.status,201);
+     await request('/api/diary/save',token,{date_key:'2026-12-04',text:'Browser permission synthetic diary'});
+     const diaryPath='/api/admin/users/'+profile.body.user.id+'/diary';
+     assert.equal((await request(diaryPath,specialist.token)).status,403);
+     await page.locator('#dom-privacy-open').click();
+     await privacy.locator('select').selectOption(assignment.body.id);
+     await privacy.locator('input[name=scope][value=diary]').check();
+     await privacy.locator('input[type=datetime-local]').fill(new Date(Date.now()+3600000).toISOString().slice(0,16));
+     await privacy.locator('input[type=checkbox]').last().check();
+     await privacy.locator('button[type=submit]').click();
+     await privacy.locator('[data-grant-revoke]').waitFor();
+     assert.equal((await request(diaryPath,specialist.token)).status,200);
+     await privacy.locator('[data-grant-revoke]').click();
+     await page.waitForFunction(()=>!document.querySelector('#dom-privacy-access [data-grant-revoke]'));
+     assert.equal((await request(diaryPath,specialist.token)).status,403);
+     await privacy.getByRole('button',{name:'Закрыть',exact:true}).click();
+     console.log('PRIVACY_BROWSER_PASS real assignment, owner consent, scoped diary read and revocation');
+   }
    async function profileAction(name){
      if(await sidebar.getAttribute('aria-expanded')==='false')await sidebar.click();
      if(await nav.locator('[aria-controls="dom-nav-overview"]').getAttribute('aria-expanded')==='false')await nav.locator('[aria-controls="dom-nav-overview"]').click();
@@ -473,6 +500,15 @@ async function request(route,token,body){
      await page.keyboard.press('Escape');
      console.log('DOMUNITY_BROWSER_PASS: three message colors and contextual actions');
    }
+   await Promise.all([
+     page.waitForNavigation({waitUntil:'domcontentloaded'}),
+     page.evaluate(()=>document.querySelector('[data-logout]').click())
+   ]);
+   assert.equal(await page.evaluate(()=>localStorage.getItem('na_token')),null);
+   assert.equal((await request('/api/auth/me',token)).status,401);
+   assert.equal(await page.locator('#client-dashboard').isVisible(),false);
+   assert.equal(await page.evaluate(()=>document.body.textContent.includes('Browser permission synthetic diary')),false);
+   console.log('LOGOUT_BROWSER_PASS server revocation and fresh account DOM',lang);
    console.log('ACCOUNT_BROWSER_PASS',lang,width,role);
    } finally {await browser.close();}
   }

@@ -8,12 +8,20 @@ on:
       - 'assets/**'
       - 'data/i18n/**'
       - 'scripts/test-dom-account-api.cjs'
+      - 'scripts/test-dom-security.cjs'
+      - 'scripts/test-dom-security-ui.cjs'
+      - 'scripts/test-private-files.cjs'
+      - 'scripts/test-session-boundary.cjs'
       - 'scripts/test-dom-cabinet-v07.cjs'
       - 'scripts/test-dom-observations.cjs'
       - 'scripts/test-dom-recording-ui.cjs'
       - 'scripts/test-monad-cross.cjs'
       - 'scripts/fixtures/dom-account-server.cjs'
       - '.github/workflows/dom-cabinet-v07.yml'
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:
@@ -29,6 +37,14 @@ jobs:
         run: |
           npm ci --prefix api
           npm install --prefix /tmp/dom-v07-ui --no-save playwright@1.56.1 @electric-sql/pglite@0.5.16 three@0.128.0
+      - name: Test session and privacy boundaries
+        env:
+          NODE_PATH: /tmp/dom-v07-ui/node_modules
+        run: |
+          node scripts/test-session-boundary.cjs
+          node scripts/test-private-files.cjs
+          node scripts/test-dom-security.cjs
+          node scripts/test-dom-security-ui.cjs
       - name: Test signed-in accounts, database, NeuroMap and room delivery
         env:
           NODE_PATH: /tmp/dom-v07-ui/node_modules
