@@ -10645,9 +10645,29 @@ app.post('/api/joint-practice', requireAuth, async (req, res) => {
   } catch (err) { console.error('joint create:', err); res.status(500).json({ error: err.message }); }
 });
 
+const {
+  parseJointPracticeId,
+  jointPracticeParticipantActive,
+  jointPracticeParticipantInvited,
+} = require('./services/jointPracticeAccess');
+
+async function loadJointPracticeParticipant(sessionId, userId) {
+  const [row] = await sql`SELECT user_id, left_at FROM joint_practice_participants
+                          WHERE session_id = ${sessionId} AND user_id = ${userId}`;
+  return row || null;
+}
+
+function jointPracticeDenied(res) {
+  return res.status(404).json({ error: 'Session not found or no access' });
+}
+
 app.get('/api/joint-practice/:id/messages', requireAuth, async (req, res) => {
   try {
-    const sid = parseInt(req.params.id, 10);
+    const me = req.user.sub || req.user.id;
+    const sid = parseJointPracticeId(req.params.id);
+    if (!sid) return jointPracticeDenied(res);
+    const member = await loadJointPracticeParticipant(sid, me);
+    if (!jointPracticeParticipantActive(member)) return jointPracticeDenied(res);
     const rows = await sql`SELECT m.*, u.display_name FROM joint_practice_messages m
                            LEFT JOIN users u ON u.id = m.user_id
                            WHERE m.session_id = ${sid} ORDER BY m.created_at ASC LIMIT 200`;
@@ -10740,10 +10760,13 @@ app.patch('/api/chat/rooms/:id', requireAuth, async (req, res) => {
 app.post('/api/joint-practice/:id/join', requireAuth, async (req, res) => {
   try {
     const me = req.user.sub || req.user.id;
-    const sid = parseInt(req.params.id, 10);
-    await sql`INSERT INTO joint_practice_participants (session_id, user_id, last_seen_at)
-              VALUES (${sid}, ${me}, now())
-              ON CONFLICT (session_id, user_id) DO UPDATE SET left_at = NULL, last_seen_at = now()`;
+    const sid = parseJointPracticeId(req.params.id);
+    if (!sid) return jointPracticeDenied(res);
+    const member = await loadJointPracticeParticipant(sid, me);
+    if (!jointPracticeParticipantInvited(member)) return jointPracticeDenied(res);
+    await sql`UPDATE joint_practice_participants
+              SET left_at = NULL, last_seen_at = now()
+              WHERE session_id = ${sid} AND user_id = ${me}`;
     const [u] = await sql`SELECT display_name FROM users WHERE id = ${me}`;
     await sql`INSERT INTO joint_practice_messages (session_id, user_id, kind, body)
               VALUES (${sid}, ${me}, 'system', ${(u?.display_name || 'Кто-то') + ' присоединился к практике'})`;
@@ -10754,7 +10777,10 @@ app.post('/api/joint-practice/:id/join', requireAuth, async (req, res) => {
 app.post('/api/joint-practice/:id/leave', requireAuth, async (req, res) => {
   try {
     const me = req.user.sub || req.user.id;
-    const sid = parseInt(req.params.id, 10);
+    const sid = parseJointPracticeId(req.params.id);
+    if (!sid) return jointPracticeDenied(res);
+    const member = await loadJointPracticeParticipant(sid, me);
+    if (!jointPracticeParticipantActive(member)) return jointPracticeDenied(res);
     await sql`UPDATE joint_practice_participants SET left_at = now() WHERE session_id = ${sid} AND user_id = ${me}`;
     const [u] = await sql`SELECT display_name FROM users WHERE id = ${me}`;
     await sql`INSERT INTO joint_practice_messages (session_id, user_id, kind, body)
@@ -10766,7 +10792,10 @@ app.post('/api/joint-practice/:id/leave', requireAuth, async (req, res) => {
 app.post('/api/joint-practice/:id/messages', requireAuth, async (req, res) => {
   try {
     const me = req.user.sub || req.user.id;
-    const sid = parseInt(req.params.id, 10);
+    const sid = parseJointPracticeId(req.params.id);
+    if (!sid) return jointPracticeDenied(res);
+    const member = await loadJointPracticeParticipant(sid, me);
+    if (!jointPracticeParticipantActive(member)) return jointPracticeDenied(res);
     const { body, emoji, kind } = req.body || {};
     const [row] = await sql`INSERT INTO joint_practice_messages (session_id, user_id, kind, body, emoji)
                             VALUES (${sid}, ${me}, ${kind||'text'}, ${body||''}, ${emoji||''}) RETURNING *`;
