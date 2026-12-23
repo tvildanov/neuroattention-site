@@ -7,6 +7,12 @@
 
 ---
 
+## 2026-12-23 — Patch vulnerable API npm dependencies
+
+```json
+{"project":"neuro","agent":"cursor_cloud","at":"2026-12-23T23:40:00Z","did":["Upgraded api/ npm packages to clear CRITICAL/HIGH/MODERATE advisories: multer 2.5.0, sharp 0.35.6, express 4.22.3, plus overrides for body-parser 1.20.9, proxy-addr 2.0.8, qs 6.16.3, semver 7.8.6","Inspected multer/sharp/express usages; Multer 2 kept memoryStorage and req.file.buffer; added MulterError JSON mapping","npm audit in api/ reported 0 vulnerabilities; only api/ is an npm workspace on main"],"changed":["api dependency versions and lockfile","MulterError Express handler","Dockerfiles now npm ci from the lockfile","real-package compatibility test"],"files":["api/package.json","api/package-lock.json","api/server.js","api/Dockerfile","Dockerfile","scripts/test-api-deps-compat.cjs","JOURNAL.md"],"decisions":["Stay on Express 4; Express 5 is a separate migration","Pin qs to 6.16.3 so Express 4 and body-parser 1.20.9 ranges stay satisfied","No merge and no deploy"],"followups":["Owner review of the security PR before merge"],"next_session":"Do not merge or deploy until the owner reviews the dependency PR"}
+```
+
 ## 2026-11-18 — Restore the light editorial typography
 
 ```json
