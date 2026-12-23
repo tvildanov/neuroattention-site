@@ -142,6 +142,7 @@
   }
 
   function setSub(id) {
+    if (id !== 'gnosis') window.DOMGnosis?.close();
     if (id === 'rhythm') {
       id = 'architecture';
       STATE.sub = id;
@@ -165,6 +166,7 @@
     });
     if (id === 'architecture') ensureArchitecture();
     else stopLiveRhythm();
+    if (id === 'gnosis') window.DOMGnosis?.open();
     if (id === 'chat') {
       startPoll();
       loadInbox().then(function () { return syncInbox(); }).catch(function () {});
@@ -1477,7 +1479,9 @@
 
   async function mount() {
     showTabButton(window.currentUser);
-    if (!isMonadRole(window.currentUser)) return;
+    if (!isMonadRole(window.currentUser)) { window.DOMGnosis?.close(); return; }
+    window.DOMGnosis?.attach(setSub);
+    if (STATE.sub === 'gnosis') window.DOMGnosis?.open();
     try { STATE.status = await api('/api/monad/status'); }
     catch (err) { STATE.status = { configured: false, note: (err.data && err.data.error) || err.message }; }
     try { STATE.personaHealth = await api('/api/monad/persona/health'); }
@@ -1563,7 +1567,7 @@
 
   window.MonadLK = {
     showTabButton: showTabButton,
-    onLogin: function (user) { showTabButton(user); },
+    onLogin: function (user) { window.DOMGnosis?.close(); showTabButton(user); },
     onTab: onTabOpen,
     isRole: isMonadRole,
   };
