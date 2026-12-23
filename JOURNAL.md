@@ -2508,3 +2508,7 @@ This completes the first personal recording foundation, not the whole premium pl
 ## 2026-12-23 — GNOSIS private-library pilot
 
 Read-only proposal for the existing MONAD cabinet. Owner binding is checked in SQL; source is the approved projection of the existing private vault. No copy of private contents in this repository. Independent security and deployment review, dedicated read-only GitHub token and explicit enablement are required before access. No MONAD MCP mutations or new storage. Test and rollout status is tracked in the pull request.
+
+
+## 2026-12-24 — GNOSIS 2D graph interaction
+Existing pilot PR: expanded authorized graph with directed edges, stable clustered layout, zoom/pan, search, type/shelf filters, selected neighbor mode and inbound/outbound inspector; 5 graph and 6 server unit tests pass. Browser fixture still blocked by missing local browser binary. No production, new store, access grants, credentials or runtime changes. Live review/enablement still pending.
