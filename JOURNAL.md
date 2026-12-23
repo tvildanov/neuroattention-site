@@ -2512,3 +2512,9 @@ Read-only proposal for the existing MONAD cabinet. Owner binding is checked in S
 
 ## 2026-12-24 — GNOSIS 2D graph interaction
 Existing pilot PR: expanded authorized graph with directed edges, stable clustered layout, zoom/pan, search, type/shelf filters, selected neighbor mode and inbound/outbound inspector; 5 graph and 6 server unit tests pass. Browser fixture still blocked by missing local browser binary. No production, new store, access grants, credentials or runtime changes. Live review/enablement still pending.
+
+## 2026-12-24 — GNOSIS inline visualization (staged)
+
+```json
+{"project":"neuro","agent":"chatgpt-gnosis","at":"2026-12-24","did":["Implemented a declarative inline Markdown visualization renderer supporting six-part radial, 49-cell matrix and structured list, with strict bounded data validation and authorized graph target navigation.","Passed 13 node tests and validated actual private manifest and three widget schemas without committing private data to the public repo."],"changed":["Existing GNOSIS viewer only; no new UI route, corpus, dependency, secret or permission."],"files":["assets/js/gnosis-library.js","scripts/test-gnosis-graph.cjs"],"decisions":["No HTML/JS execution, external resource fetching or arbitrary targets from Markdown. HARMONIA/HEPHAESTUS direct bounded UI/dev collaboration; PRAXIS project coordination optional."],"followups":["Authenticated browser/security review and account binding; install dedicated server read token; flag remains disabled until approval; no deploy or merge."],"next_session":"Continue existing GNOSIS viewer PR and release gates; not production."}
+```
