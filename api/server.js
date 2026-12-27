@@ -285,8 +285,10 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async
 
 app.use(express.json({ limit: '25mb' }));
 
-// Multer for multipart/form-data uploads (audio practices). Uses memory storage
+// Multer 2.x for multipart/form-data uploads (audio practices). Uses memory storage
 // because we forward the buffer straight to GitHub Contents API — no disk needed.
+// Official 2.x API is unchanged for memoryStorage / .single() / req.file.buffer;
+// errors still arrive as multer.MulterError and must be handled by Express.
 const multer = require('multer');
 const uploadAudio = multer({
   storage: multer.memoryStorage(),
@@ -14873,6 +14875,18 @@ function onServerListening() {
     })();
   }, 2500);
 }
+// Multer delegates upload failures to Express. Map MulterError codes to JSON
+// instead of the default HTML 500 so LIMIT_FILE_SIZE and unexpected fields stay
+// client-visible after the 2.x upgrade. Check err.code, not the message text:
+// 2.4 changed LIMIT_UNEXPECTED_FILE to "Unexpected file field".
+app.use((err, req, res, next) => {
+  if (err instanceof multer.MulterError) {
+    const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    return res.status(status).json({ error: err.message, code: err.code, field: err.field || undefined });
+  }
+  next(err);
+});
+
 applyDomReviewSchema().then(startServer).catch(error=>{
   console.error('[dom review schema]',error.code||'migration failed');
   process.exit(1);
