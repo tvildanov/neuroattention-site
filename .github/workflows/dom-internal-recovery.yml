@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '22.24.0'
       - name: Syntax and scope
         run: |
           node --check assets/js/dom-inner-pages-v06.js
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '22.24.0'
       - name: Install browser dependencies
         run: npm install --prefix /tmp/dom-inner-ui --no-save playwright@1.56.1
       - name: Use runner's preinstalled Chrome
