@@ -7,6 +7,12 @@
 
 ---
 
+## 2026-12-27 — Upgrade Nodemailer and Node 22.24.0
+
+```json
+{"project":"neuro","agent":"cursor_cloud","at":"2026-12-27T20:20:00Z","did":["Reviewed official Nodemailer docs and Node.js 22.24.0 LTS notes before changing runtime or mail dependencies","Upgraded api/ nodemailer from 10.2.1 to 11.4.1 because 10.6.11 still leaves later High advisory GHSA-7pv9-32cg-2c45 unpatched; 11.4.1 is the current safe release","Pinned Dockerfiles and GitHub Actions to Node 22.24.0 and added api engines >=22.24.0","Replaced the always-success Nodemailer fixture stub with a real-library streamTransport wrapper that keeps SMTP Promise verify(), envelope errors, maxRecipients and disableFileAccess behaviour","npm audit --audit-level=high is clean; api tests, Docker builds of both images, partner/Monad Postgres tests, account fixture and cabinet/NeuroMap/recording browser tests, and inner-page smoke tests passed"],"changed":["nodemailer 11.4.1 and lockfile","Node 22.24.0 runtime pins","real Nodemailer fixture mock","compat tests for sendMail limits and GHSA cases"],"files":["api/package.json","api/package-lock.json","api/Dockerfile","Dockerfile",".github/workflows/dom-cabinet-v07.yml",".github/workflows/dom-internal-recovery.yml",".github/workflows/dom-v03-qa.yml",".github/workflows/dom-v04-api.yml",".github/workflows/monad-bridge-check.yml","scripts/fixtures/dom-account-server.cjs","scripts/test-api-deps-compat.cjs","JOURNAL.md"],"decisions":["Stay on the host/port/secure/auth SMTP transporter already used by server.js; addresses remain john@example.com or Name <email> so the v11 parser upgrade needs no call-site rewrite","Do not merge or deploy"],"followups":["Owner review of the security PR before merge"],"next_session":"Wait for owner review. Do not merge or deploy."}
+```
+
 ## 2026-12-23 — Patch vulnerable API npm dependencies
 
 ```json

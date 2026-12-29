@@ -11,6 +11,8 @@ const express = require(require.resolve('express', { paths: [apiRoot] }));
 const multer = require(require.resolve('multer', { paths: [apiRoot] }));
 const sharp = require(require.resolve('sharp', { paths: [apiRoot] }));
 const qs = require(require.resolve('qs', { paths: [apiRoot] }));
+const nodemailer = require(require.resolve('nodemailer', { paths: [apiRoot] }));
+const addressparser = require(require.resolve('nodemailer/lib/addressparser', { paths: [apiRoot] }));
 
 function listen(app) {
   return new Promise((resolve, reject) => {
@@ -78,7 +80,8 @@ process.on('uncaughtException', err => {
     bodyParser: installedVersion('body-parser'),
     proxyAddr: installedVersion('proxy-addr'),
     qs: installedVersion('qs'),
-    semver: installedVersion('semver')
+    semver: installedVersion('semver'),
+    nodemailer: installedVersion('nodemailer')
   };
 
   assert.equal(versions.multer.split('.')[0], '2', 'multer must be 2.x');
@@ -89,6 +92,7 @@ process.on('uncaughtException', err => {
   assert.ok(versions.qs >= '6.16.1', `qs ${versions.qs} < 6.16.1`);
   assert.ok(versions.semver >= '7.8.6', `semver ${versions.semver} < 7.8.6`);
   assert.equal(versions.express.split('.')[0], '4', 'stay on Express 4');
+  assert.ok(versions.nodemailer >= '11.4.1', `nodemailer ${versions.nodemailer} < 11.4.1`);
 
   // qs.parse is what Express 4 uses for req.query. Nested keys and arrays must still parse.
   const parsed = qs.parse('handle=abc&tag[]=one&tag[]=two');
@@ -254,6 +258,117 @@ process.on('uncaughtException', err => {
   } finally {
     await new Promise(resolve => server.close(resolve));
   }
+
+  // Same transporter shape as api/server.js: host/port/secure/auth, reused for every send.
+  const smtp = nodemailer.createTransport({
+    host: 'mail.privateemail.com',
+    port: 465,
+    secure: true,
+    auth: { user: 'user', pass: 'pass' }
+  });
+  assert.equal(smtp.transporter.name, 'SMTP');
+
+  // Official test transport: streamTransport returns a compiled message and real envelope errors.
+  const mailer = nodemailer.createTransport({ streamTransport: true, buffer: true, newline: 'unix' });
+  assert.equal(await mailer.verify(), false);
+
+  const sent = await mailer.sendMail({
+    from: 'NeuroAttention Lab <info@neuroattention.org>',
+    to: 'user@example.invalid',
+    subject: 'Hello',
+    html: '<p>Hi</p>'
+  });
+  assert.ok(sent.messageId);
+  assert.deepEqual(sent.envelope, { from: 'info@neuroattention.org', to: ['user@example.invalid'] });
+  assert.ok(Buffer.isBuffer(sent.message));
+  assert.match(sent.message.toString(), /Subject: Hello/);
+
+  await new Promise((resolve, reject) => {
+    mailer.sendMail({
+      from: 'NeuroAttention Lab <info@neuroattention.org>',
+      to: 'callback@example.invalid',
+      subject: 'Callback',
+      text: 'ok'
+    }, (err, info) => {
+      try {
+        assert.equal(err, null);
+        assert.ok(info.messageId);
+        resolve();
+      } catch (e) { reject(e); }
+    });
+  });
+
+  await assert.rejects(
+    () => mailer.sendMail({
+      from: 'NeuroAttention Lab <info@neuroattention.org>',
+      to: 'jane@example.com Jane',
+      subject: 'x',
+      text: 'x'
+    }),
+    err => err.code === 'EENVELOPE' && /none of the recipients is a valid address/.test(err.message)
+  );
+  await assert.rejects(
+    () => mailer.sendMail({
+      from: 'not-an-address',
+      to: 'user@example.invalid',
+      subject: 'x',
+      text: 'x'
+    }),
+    err => err.code === 'EENVELOPE' && /Invalid sender/.test(err.message)
+  );
+  await assert.rejects(
+    () => mailer.sendMail({
+      from: 'a@example.com',
+      to: ['a1@example.com', 'a2@example.com'],
+      maxRecipients: 1,
+      subject: 'x',
+      text: 'x'
+    }),
+    err => err.code === 'EMAXRECIPIENTS'
+  );
+
+  const mixed = await mailer.sendMail({
+    from: 'a@example.com',
+    to: ['ok@example.com', 'bad Jane'],
+    subject: 'x',
+    text: 'x'
+  });
+  assert.deepEqual(mixed.rejected, ['bad Jane']);
+  assert.match(mixed.rejectedErrors[0].message, /Invalid recipient "bad Jane"/);
+
+  // GHSA-ppgq-hq5v-jvjg: an unclosed comment must not become a mailbox at attacker.net.
+  const poisoned = addressparser('<a@attacker.net(@company.com');
+  assert.equal(poisoned[0].address, '');
+  await assert.rejects(
+    () => mailer.sendMail({
+      from: 'a@example.com',
+      to: '<a@attacker.net(@company.com',
+      subject: 'x',
+      text: 'x'
+    }),
+    err => err.code === 'EENVELOPE'
+  );
+
+  await assert.rejects(
+    () => nodemailer.createTransport({
+      streamTransport: true,
+      buffer: true,
+      disableFileAccess: true
+    }).sendMail({
+      from: 'a@example.com',
+      to: 'b@example.com',
+      subject: 'x',
+      text: 'x',
+      attachments: [{ path: '/etc/hosts' }]
+    }),
+    err => err.code === 'EFILEACCESS'
+  );
+
+  // GHSA-7pv9-32cg-2c45: a connection URL cannot select the sendmail transport.
+  const urlTransport = nodemailer.createTransport('smtp://127.0.0.1:2525/?sendmail=true&path=/bin/echo');
+  assert.equal(urlTransport.transporter.name, 'SMTP');
+  assert.equal(urlTransport.options.sendmail, undefined);
+  assert.equal(urlTransport.options.path, undefined);
 
   console.log('API_DEPS_COMPAT_PASS', JSON.stringify(versions));
 })().catch(err => {

@@ -40,10 +40,42 @@ function tag(db) {
 const load = Module._load;
 Module._load = function(name,parent,...args) {
   if(name === '@neondatabase/serverless') return { neon: () => tag(db), neonConfig: {} };
-  if(name === 'nodemailer') return {createTransport:()=>({verify:async()=>{},sendMail:async message=>{
-    fs.writeFileSync(inbox,JSON.stringify(message),{mode:0o600});
-    return {messageId:'fixture-mail'};
-  }})};
+  if(name === 'nodemailer') {
+    // Wrap the real library so fixture mail follows Nodemailer limits and errors.
+    // SMTP is replaced with streamTransport; the original message JSON is kept for tests.
+    const nodemailer = load.call(this, name, parent, ...args);
+    return {
+      createTransport(transport, defaults) {
+        const transporter = nodemailer.createTransport({
+          streamTransport: true,
+          buffer: true,
+          newline: 'unix'
+        }, defaults);
+        const sendMail = transporter.sendMail.bind(transporter);
+        transporter.sendMail = function(message, callback) {
+          const pending = Promise.resolve().then(() => sendMail(message)).then(info => {
+            fs.writeFileSync(inbox, JSON.stringify(message), {mode: 0o600});
+            return info;
+          });
+          if (typeof callback === 'function') {
+            pending.then(info => callback(null, info), err => callback(err));
+            return;
+          }
+          return pending;
+        };
+        // Stream verify() returns a boolean; SMTP verify() used by server.js returns a Promise.
+        transporter.verify = function(callback) {
+          const pending = Promise.resolve(true);
+          if (typeof callback === 'function') {
+            pending.then(ok => callback(null, ok), err => callback(err));
+            return;
+          }
+          return pending;
+        };
+        return transporter;
+      }
+    };
+  }
   return load.call(this,name,parent,...args);
 };
 const source = fs.readFileSync(path.join(root,'api/server.js'),'utf8');

@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '22.24.0'
       - name: Install isolated API test dependencies
         run: npm install --prefix /tmp/dom-v03-api --no-save express@4.21.2 pg@8.16.3 jsonwebtoken@9.0.2
       - name: Check source and real isolated Postgres requests
