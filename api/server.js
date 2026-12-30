@@ -14720,6 +14720,7 @@ app.post('/api/monad/deliver-tahir-handoff', requireAuth, async (req, res) => {
 const domMonadV07=require('./services/dom-monad-v07');
 domMonadV07.install(app,{requireAuth,sql,monadSvc});
 require('./services/dom-observations').install(app,{sql,requireAuth,normalizeLabel,nmTypeToJourney});
+require('./services/chora').install(app,{sql,requireAuth});
 const domChatControls=require('./services/dom-chat-controls');
 domChatControls.install(app,{requireAuth,sql});
 

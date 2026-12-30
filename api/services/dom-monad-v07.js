@@ -101,6 +101,7 @@ async function latestHarness(sql,roomId){
   return current || {version:0,context:''};
 }
 function install(app,{requireAuth,sql,monadSvc}){
+  require('./gnosis-library').install(app,{requireAuth,sql});
   const go=fn=>(req,res)=>Promise.resolve(fn(req,res)).catch(e=>{console.error('[dom-monad-v07]',e?.message);if(!res.headersSent)res.status(502).json({ok:false,error:explain(e),code:'MONAD_REQUEST_FAILED'});});
   const found=async(req,res)=>{const u=await identity(req,sql,monadSvc);if(!u?.founder){res.status(403).json({ok:false,error:'Только суперадминистраторы Монады могут редактировать инструкции агентов.'});return null;}return u;};
   const admin=async(req,res)=>{

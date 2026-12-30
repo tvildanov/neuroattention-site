@@ -150,7 +150,7 @@
 // v94: center the localized DOM cover tab and shorten its countdown to 2.5s.
 // v95: approved institute-question cover and compact facts continuation.
 // v96: approved attention insight, phone composition and thin purpose tab.
-var CACHE_NAME = 'na-practices-recording-1';
+var CACHE_NAME = 'na-practices-platform-1';
 
 self.addEventListener('install', function(e) {
   self.skipWaiting();
@@ -177,7 +177,7 @@ self.addEventListener('fetch', function(e) {
   //    Google Fonts, etc.) should hit the network without our involvement.
   var url;
   try { url = new URL(req.url); } catch (err) { return; }
-  if (url.origin !== self.location.origin) return;
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/') || req.headers.has('Authorization')) return;
 
   // 3. Audio files under /practices/ — cache-first for offline playback.
   if (/\.(mp3|wav|ogg|m4a|mp4)(\?|$)/i.test(url.pathname) && url.pathname.indexOf('practices') !== -1) {
@@ -205,9 +205,11 @@ self.addEventListener('fetch', function(e) {
 // Pre-cache via postMessage from the page
 self.addEventListener('message', function(e) {
   if (e.data && e.data.type === 'CACHE_PRACTICES') {
-    var urls = e.data.urls || [];
+    var urls = Array.isArray(e.data.urls) ? e.data.urls.slice(0,100) : [];
     caches.open(CACHE_NAME).then(function(cache) {
       urls.forEach(function(url) {
+        var target; try { target = new URL(url, self.location.origin); } catch { return; }
+        if (target.origin !== self.location.origin || !/(^|\/)practices\//.test(target.pathname) || !/\.(mp3|wav|ogg|m4a|mp4)$/i.test(target.pathname)) return;
         cache.match(url).then(function(cached) {
           if (!cached) {
             fetch(url).then(function(resp) {
