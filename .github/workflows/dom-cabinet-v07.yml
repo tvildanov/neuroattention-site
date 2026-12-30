@@ -4,6 +4,12 @@ on:
     branches: [main]
     paths:
       - 'account.html'
+      - 'platform.html'
+      - 'manifest.json'
+      - 'sw.js'
+      - 'scripts/test-chora*.cjs'
+      - 'scripts/test-gnosis-*.cjs'
+      - 'scripts/test-dom-platform-browser.cjs'
       - 'api/**'
       - 'assets/**'
       - 'data/i18n/**'
@@ -29,10 +35,12 @@ jobs:
         run: |
           npm ci --prefix api
           npm install --prefix /tmp/dom-v07-ui --no-save playwright@1.56.1 @electric-sql/pglite@0.5.16 three@0.128.0
+          /tmp/dom-v07-ui/node_modules/.bin/playwright install chromium
       - name: Test signed-in accounts, database, NeuroMap and room delivery
         env:
           NODE_PATH: /tmp/dom-v07-ui/node_modules
           DOM_ACCOUNT_TEST_INBOX: /tmp/dom-v07-test-inbox.json
+          DOM_CHORA_ENABLED: '1'
         run: |
           node scripts/fixtures/dom-account-server.cjs > /tmp/dom-v07-test-api.log 2>&1 &
           fixture_pid=$!
@@ -45,6 +53,9 @@ jobs:
           node scripts/test-dom-eight-contours.cjs
           node scripts/test-dom-account-api.cjs
           node scripts/test-dom-observations.cjs
+          node --test scripts/test-chora.cjs scripts/test-gnosis-library.cjs scripts/test-gnosis-graph.cjs
+          node scripts/test-chora-api.cjs
+          DOM_PLATFORM_LIVE_FIXTURE=1 node scripts/test-dom-platform-browser.cjs
           node scripts/test-dom-recording-ui.cjs
           node scripts/test-dom-cabinet-v07.cjs
           node scripts/test-monad-cross.cjs

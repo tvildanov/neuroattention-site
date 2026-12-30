@@ -91,7 +91,7 @@ function install(app,{sql,requireAuth,normalizeLabel,nmTypeToJourney}){
   if(!UUID.test(id))return res.status(404).json({error:'Not found'});
   try{
    await schema();
-   const [record]=await sql`SELECT operation_id,session_id FROM dom_observations WHERE user_id=${user} AND id=${id}`;
+   const [record]=await sql`SELECT operation_id,session_id FROM dom_observations WHERE user_id=${user} AND id=${id} AND source->>'kind' IS DISTINCT FROM 'chora_capture'`;
    if(!record)return res.status(404).json({error:'Not found'});
    const session=record.session_id;
    await sql.transaction([
@@ -133,12 +133,12 @@ function install(app,{sql,requireAuth,normalizeLabel,nmTypeToJourney}){
   }catch(e){console.warn('[observations] delete:',e.message);res.status(503).json({error:'Deletion could not be confirmed'});}
  });
  app.get('/api/observations',requireAuth,async(req,res)=>{
-  try{await schema();const records=await sql`SELECT id,session_id,source,chain,occurred_at,created_at FROM dom_observations WHERE user_id=${req.user.id} AND deleted_at IS NULL ORDER BY occurred_at DESC,id DESC LIMIT 50`;res.json({ok:true,records});}
+  try{await schema();const records=await sql`SELECT id,session_id,source,chain,occurred_at,created_at FROM dom_observations WHERE user_id=${req.user.id} AND deleted_at IS NULL AND source->>'kind' IS DISTINCT FROM 'chora_capture' ORDER BY occurred_at DESC,id DESC LIMIT 50`;res.json({ok:true,records});}
   catch(e){res.status(503).json({error:'Observations unavailable'});}
  });
  app.get('/api/observations/:id',requireAuth,async(req,res)=>{
   if(!UUID.test(req.params.id))return res.status(404).json({error:'Not found'});
-  try{await schema();const [record]=await sql`SELECT id,session_id,source,chain,occurred_at,created_at FROM dom_observations WHERE id=${req.params.id} AND user_id=${req.user.id} AND deleted_at IS NULL`;
+  try{await schema();const [record]=await sql`SELECT id,session_id,source,chain,occurred_at,created_at FROM dom_observations WHERE id=${req.params.id} AND user_id=${req.user.id} AND deleted_at IS NULL AND source->>'kind' IS DISTINCT FROM 'chora_capture'`;
    if(!record)return res.status(404).json({error:'Not found'});res.json({ok:true,record});}
   catch(e){res.status(503).json({error:'Observation unavailable'});}
  });

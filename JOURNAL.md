@@ -2515,3 +2515,24 @@ This completes the first personal recording foundation, not the whole premium pl
 Матрица из передачи 27 ноября и порог 0.75 реализованы как экспериментальные предложения. Числовые значения действующего stats API являются стартовыми значениями профиля без происхождения. Они не заполняют фигуру. Расчёт принимает только явный direct_score в диапазоне 0–100. На текущем API пользователи увидят пустую карту с объяснением недостаточности данных. Следующая необходимая задача — определить и подключить источник прямых измерений с датой, методом, уверенностью и происхождением. История сопоставимых снимков и сопоставление с 12 типами остаются отдельными задачами.
 
 Проверены веса, все 13 входов, 0/100, отсутствующие и некорректные данные, точный порог покрытия, отсутствие подмены прямого измерения скорректированным. Браузерные проверки на ширинах 390, 1024 и 1360 подтвердили отсутствие горизонтального переполнения, смену языка, переключение подвкладки и очистку при выходе. Пользовательский путь выше карты не изменён.
+
+
+## 2026-12-23 — GNOSIS private-library pilot
+
+Read-only proposal for the existing MONAD cabinet. Owner binding is checked in SQL; source is the approved projection of the existing private vault. No copy of private contents in this repository. Independent security and deployment review, dedicated read-only GitHub token and explicit enablement are required before access. No MONAD MCP mutations or new storage. Test and rollout status is tracked in the pull request.
+
+
+## 2026-12-24 — GNOSIS 2D graph interaction
+Existing pilot PR: expanded authorized graph with directed edges, stable clustered layout, zoom/pan, search, type/shelf filters, selected neighbor mode and inbound/outbound inspector; 5 graph and 6 server unit tests pass. Browser fixture still blocked by missing local browser binary. No production, new store, access grants, credentials or runtime changes. Live review/enablement still pending.
+
+## 2026-12-24 — GNOSIS inline visualization (staged)
+
+```json
+{"project":"neuro","agent":"chatgpt-gnosis","at":"2026-12-24","did":["Implemented a declarative inline Markdown visualization renderer supporting six-part radial, 49-cell matrix and structured list, with strict bounded data validation and authorized graph target navigation.","Passed 13 node tests and validated actual private manifest and three widget schemas without committing private data to the public repo."],"changed":["Existing GNOSIS viewer only; no new UI route, corpus, dependency, secret or permission."],"files":["assets/js/gnosis-library.js","scripts/test-gnosis-graph.cjs"],"decisions":["No HTML/JS execution, external resource fetching or arbitrary targets from Markdown. HARMONIA/HEPHAESTUS direct bounded UI/dev collaboration; PRAXIS project coordination optional."],"followups":["Authenticated browser/security review and account binding; install dedicated server read token; flag remains disabled until approval; no deploy or merge."],"next_session":"Continue existing GNOSIS viewer PR and release gates; not production."}
+```
+
+## 2026-12-30 — DOM Platform GNOSIS + CHORA draft
+
+```json
+{"project":"neuro","agent":"codex","at":"2026-12-30","did":["Audited latest main, PR #222, GNOSIS Harness, existing PWA/auth/observation source and Railway service read-only","Applied #222 without conflicts onto current main and implemented mobile-first DOM Platform shell, protected GNOSIS improvements, owner-only CHORA S0 capture/S2 review, temporary shortcuts and synthetic path","Ran unit, existing observation regression, local PGlite/API and desktop/mobile Chromium demo tests"],"changed":["Existing source table extension (feature-gated), no second DB or agent identity","PWA start route and account entry, no existing site removal","Source-preserving reviews, no automatic PRAXIS execution"],"files":["platform.html","assets/js/dom-platform.js","assets/dom-platform.css","api/services/chora.js","api/services/gnosis-library.js","assets/js/gnosis-library.js","docs/DOM-PLATFORM-MVP-2026-12-30.md"],"decisions":["CHORA is personal module, not a new MONAD runtime ID","No real data in public Git, no access grants, no merge/deploy","Keep GNOSIS pilot owner-only and verified private projection"],"followups":["Independent security and staging tests, dedicated GNOSIS token and separate flag approvals","Actual device install, full-text search, pagination, scoped PRAXIS/Todoist and durable shortcuts","Actual personal path feeds and KAIROS/XR separate POCs"],"next_session":"Review draft branch platform/gnosis-chora-mvp-20261230 alongside PR #222; see DOM-PLATFORM-MVP-2026-12-30.md. Do not merge or deploy without separate founder approval."}
+```
