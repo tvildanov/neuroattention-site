@@ -12,7 +12,7 @@ space; the name is a UI module, not a new runtime agent.
 - Existing site is static web/PWA plus the Railway neuroattention-api service (Express/Neon);
   production is connected to main. No change to Railway configuration, credentials,
   data, permissions or deployment. The approved GNOSIS manifest has 66 documents,
-  254 internal directed links (read-only Git metadata check); production has no
+  254 internal directed links (read-only Git metadata check). At revision 64e0d19da378e4d51328d5dfb516092e55cf8d22, 61 of 66 approved blob hashes match; five are stale and intentionally withheld by the index until GNOSIS reapproves them. No private titles or content exposed in Git. Production has no
   GNOSIS or CHORA flags/credential configured according to Railway variable-name inventory.
 - MONAD MCP/JEV runtime tools were not available here. No new Persona/IDs, no
   copy of private manifest or library, no live MONAD mutation.
@@ -25,7 +25,7 @@ space; the name is a UI module, not a new runtime agent.
 - GNOSIS uses the same #222 server routes, reader, owner projection, pinned hashes,
   backlink/2D graph and safe declarative Markdown widgets. Added reusable mount,
   folder tree, type/shelf and title/path/ID filters, revision/blob inspector,
-  computed counts by semantic type/maturity, mobile graph, no-store even on errors,
+  computed counts by semantic type/maturity, exclusion of stale approved SHAs and edges, mobile graph, no-store even on errors,
   soft-deleted-account denial and periodic access recheck. No private client cache.
   Full-text corpus search is not implemented; title/path/ID search is explicit.
 - CHORA reuses dom_observations as the original source store; one additional

@@ -40,8 +40,16 @@ function createReader(fetcher=fetch, env=process.env) {
     const rev=ref?.object?.sha;if(!SHA.test(rev)) throw Error('invalid_revision');
     const m=await gh('/contents/'+MANIFEST+'?ref='+rev);
     if(!SHA.test(m?.sha))throw Error('invalid_manifest');
-    const documents=validateManifest(JSON.parse(decodeBlob(m,m.sha)));
-    return {revision:rev,documents};
+    const approved=validateManifest(JSON.parse(decodeBlob(m,m.sha)));
+    // The branch can advance without a review of every approved blob. Do not
+    // expose stale titles/edges in the index or count them as readable cards.
+    const tree=await gh('/git/trees/'+rev+'?recursive=1');
+    if(tree?.truncated!==false||!Array.isArray(tree.tree))throw Error('incomplete_revision_tree');
+    const revisionBlobs=new Map(tree.tree.filter(e=>e?.type==='blob').map(e=>[e.path,e.sha]));
+    const current=approved.filter(d=>revisionBlobs.get(d.path)===d.sha);
+    const ids=new Set(current.map(d=>d.id));
+    const documents=current.map(d=>({...d,links:d.links.filter(id=>ids.has(id))}));
+    return {revision:rev,documents,withheldCount:approved.length-current.length};
   }
   async function note(id, revision) {
     const i=await index();
